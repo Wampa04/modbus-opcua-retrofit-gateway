@@ -22,10 +22,13 @@ find_package(open62541 1.4 REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus>=3.1)
 
-# Umrechnung als eigene Bibliothek, damit Gateway und Test dieselbe nutzen
-add_library(gateway_core STATIC src/decoder.cpp)
+# Kern als eigene Bibliothek, damit Gateway und Tests dieselben Teile nutzen
+add_library(gateway_core STATIC
+        src/decoder.cpp
+        src/modbus_slave.cpp)
 target_include_directories(gateway_core PUBLIC src)
 target_compile_options(gateway_core PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(gateway_core PUBLIC PkgConfig::MODBUS)
 
 add_executable(gateway src/main.cpp)
 
