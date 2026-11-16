@@ -22,10 +22,23 @@ find_package(open62541 1.4 REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus>=3.1)
 
+# Umrechnung als eigene Bibliothek, damit Gateway und Test dieselbe nutzen
+add_library(gateway_core STATIC src/decoder.cpp)
+target_include_directories(gateway_core PUBLIC src)
+target_compile_options(gateway_core PRIVATE -Wall -Wextra -Wpedantic)
+
 add_executable(gateway src/main.cpp)
 
 target_compile_options(gateway PRIVATE -Wall -Wextra -Wpedantic)
 
 target_link_libraries(gateway PRIVATE
+        gateway_core
         open62541::open62541
         PkgConfig::MODBUS)
+
+# Tests: in CLion als eigenes Ziel decoder_test, oder mit ctest
+enable_testing()
+add_executable(decoder_test tests/decoder_test.cpp)
+target_compile_options(decoder_test PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(decoder_test PRIVATE gateway_core)
+add_test(NAME decoder_test COMMAND decoder_test)
