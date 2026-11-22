@@ -25,10 +25,15 @@ pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus>=3.1)
 # Kern als eigene Bibliothek, damit Gateway und Tests dieselben Teile nutzen
 add_library(gateway_core STATIC
         src/decoder.cpp
-        src/modbus_slave.cpp)
+        src/modbus_slave.cpp
+        src/opcua_server.cpp)
 target_include_directories(gateway_core PUBLIC src)
 target_compile_options(gateway_core PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(gateway_core PUBLIC PkgConfig::MODBUS)
+target_link_libraries(gateway_core PUBLIC PkgConfig::MODBUS open62541::open62541)
+
+# Abfrage-Thread
+find_package(Threads REQUIRED)
+target_link_libraries(gateway_core PUBLIC Threads::Threads)
 
 add_executable(gateway src/main.cpp)
 
