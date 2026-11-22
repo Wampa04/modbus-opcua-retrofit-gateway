@@ -1,0 +1,266 @@
+#include "config.hpp"
+
+#include <toml++/toml.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <fstream>
+#include <initializer_list>
+#include <set>
+#include <sstream>
+#include <utility>
+
+namespace gateway {
+
+namespace {
+
+// Höchstzahl an Input Registern in einer Anfrage mit Funktionscode 04
+constexpr std::int64_t kMaxRegistersPerRequest = 125;
+
+// Liest eine Tabelle der Datei und erzeugt Fehlermeldungen mit Zeile und Schlüsselpfad
+class TableReader {
+public:
+    TableReader(const toml::table& table, std::string path, std::string_view source)
+        : table_(table), path_(std::move(path)), source_(source) {}
+
+    // Reader für eine untergeordnete Tabelle, z. B. slave[0].channel[2]
+    TableReader child(const toml::table& table, std::string_view name) const {
+        return TableReader{table, pathOf(name), source_};
+    }
+
+    [[noreturn]] void fail(const toml::node& node, std::string_view key,
+                           std::string_view message) const {
+        throw ConfigError(std::format("{}:{}: {}: {}", source_, node.source().begin.line,
+                                      pathOf(key), message));
+    }
+
+    std::string pathOf(std::string_view key) const {
+        return path_.empty() ? std::string{key} : std::format("{}.{}", path_, key);
+    }
+
+    // Unbekannte Schlüssel (etwa Tippfehler) sind ein Fehler, statt still übergangen zu werden
+    void rejectUnknownKeys(std::initializer_list<std::string_view> known) const {
+        for (auto&& [key, value] : table_) {
+            if (std::ranges::find(known, key.str()) == known.end()) {
+                fail(value, key.str(), "unknown key");
+            }
+        }
+    }
+
+    const toml::node& require(std::string_view key) const {
+        const toml::node* node = table_.get(key);
+        if (node == nullptr) {
+            fail(table_, key, "missing");
+        }
+        return *node;
+    }
+
+    std::int64_t integer(std::string_view key, std::int64_t min, std::int64_t max) const {
+        const toml::node& node = require(key);
+        if (!node.is_integer()) {
+            fail(node, key, "must be an integer");
+        }
+        const std::int64_t value = node.as_integer()->get();
+        if (value < min || value > max) {
+            fail(node, key, std::format("must be between {} and {}, is {}", min, max, value));
+        }
+        return value;
+    }
+
+    // Ganzzahl oder Gleitkommazahl, z. B. scale = 1 oder scale = 0.01
+    double number(std::string_view key) const {
+        const toml::node& node = require(key);
+        if (node.is_integer()) {
+            return static_cast<double>(node.as_integer()->get());
+        }
+        if (node.is_floating_point()) {
+            return node.as_floating_point()->get();
+        }
+        fail(node, key, "must be a number");
+    }
+
+    std::string string(std::string_view key) const {
+        const toml::node& node = require(key);
+        if (!node.is_string()) {
+            fail(node, key, "must be a string");
+        }
+        return node.as_string()->get();
+    }
+
+    // Name für den OPC-UA-Adressraum: nicht leer, nur Buchstaben, Ziffern, '_' und '-',
+    // weil die NodeIds aus den Namen mit '.' zusammengesetzt werden
+    std::string name(std::string_view key) const {
+        std::string value = string(key);
+        const bool valid = !value.empty() && std::ranges::all_of(value, [](unsigned char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                   c == '_' || c == '-';
+        });
+        if (!valid) {
+            fail(require(key), key,
+                 std::format("'{}' must be non-empty and contain only letters, digits, '_' or '-'",
+                             value));
+        }
+        return value;
+    }
+
+    bool boolean(std::string_view key) const {
+        const toml::node& node = require(key);
+        if (!node.is_boolean()) {
+            fail(node, key, "must be true or false");
+        }
+        return node.as_boolean()->get();
+    }
+
+    // Ein Array aus Tabellen ([[key]]) mit mindestens einem Eintrag
+    const toml::array& tables(std::string_view key) const {
+        const toml::node& node = require(key);
+        const toml::array* array = node.as_array();
+        if (array == nullptr || array->empty() || !array->is_array_of_tables()) {
+            fail(node, key, std::format("must be one or more [[{}]] tables", pathOf(key)));
+        }
+        return *array;
+    }
+
+    // Eine Tabelle ([key])
+    const toml::table& table(std::string_view key) const {
+        const toml::node& node = require(key);
+        if (!node.is_table()) {
+            fail(node, key, std::format("must be a [{}] table", pathOf(key)));
+        }
+        return *node.as_table();
+    }
+
+private:
+    const toml::table& table_;
+    std::string path_;
+    std::string_view source_;
+};
+
+RegisterType parseType(const TableReader& reader) {
+    const std::string type = reader.string("type");
+    if (type == "uint16") {
+        return RegisterType::UInt16;
+    }
+    if (type == "int16") {
+        return RegisterType::Int16;
+    }
+    if (type == "uint32_be") {
+        return RegisterType::UInt32Be;
+    }
+    reader.fail(reader.require("type"), "type",
+                std::format("'{}' is not one of uint16, int16, uint32_be", type));
+}
+
+Channel parseChannel(const TableReader& reader, int registerCount) {
+    reader.rejectUnknownKeys(
+        {"name", "unit", "offset", "type", "scale", "decimals", "no_value_marker"});
+
+    Channel channel;
+    channel.name = reader.name("name");
+    channel.unit = reader.string("unit");
+    channel.type = parseType(reader);
+    // Der Kanal muss ganz im gelesenen Block liegen
+    const int lastOffset = registerCount - registerWidth(channel.type);
+    if (lastOffset < 0) {
+        reader.fail(reader.require("type"), "type",
+                    std::format("needs {} registers, the block has only {}",
+                                registerWidth(channel.type), registerCount));
+    }
+    channel.offset = static_cast<int>(reader.integer("offset", 0, lastOffset));
+    channel.scale = reader.number("scale");
+    if (!std::isfinite(channel.scale) || channel.scale == 0.0) {
+        reader.fail(reader.require("scale"), "scale", "must be a finite number other than 0");
+    }
+    channel.decimals = static_cast<int>(reader.integer("decimals", 0, 9));
+    channel.noValueMarker = reader.boolean("no_value_marker");
+    return channel;
+}
+
+SlaveConfig parseSlave(const TableReader& reader) {
+    reader.rejectUnknownKeys({"name", "host", "port", "unit_id", "poll_interval_ms",
+                              "response_timeout_ms", "failures_until_offline", "first_register",
+                              "register_count", "channel"});
+
+    SlaveConfig slave;
+    slave.name = reader.name("name");
+    slave.host = reader.string("host");
+    if (slave.host.empty()) {
+        reader.fail(reader.require("host"), "host", "must not be empty");
+    }
+    slave.port = static_cast<int>(reader.integer("port", 1, 65535));
+    slave.unitId = static_cast<int>(reader.integer("unit_id", 0, 247));
+    slave.pollInterval =
+        std::chrono::milliseconds{reader.integer("poll_interval_ms", 2, 3'600'000)};
+    // Die Zeitüberschreitung muss kürzer als der Takt sein, sonst fällt ein Ausfall
+    // nicht im selben Zyklus auf (Q-Z1)
+    slave.responseTimeout = std::chrono::milliseconds{
+        reader.integer("response_timeout_ms", 1, slave.pollInterval.count() - 1)};
+    slave.failuresUntilOffline =
+        static_cast<int>(reader.integer("failures_until_offline", 1, 100));
+    slave.firstRegister = static_cast<int>(reader.integer("first_register", 0, 65535));
+    slave.registerCount = static_cast<int>(reader.integer(
+        "register_count", 1,
+        std::min(kMaxRegistersPerRequest, std::int64_t{65536} - slave.firstRegister)));
+
+    const toml::array& channels = reader.tables("channel");
+    std::set<std::string> names;
+    for (std::size_t i = 0; i < channels.size(); ++i) {
+        const TableReader channelReader =
+            reader.child(*channels.get(i)->as_table(), std::format("channel[{}]", i));
+        Channel channel = parseChannel(channelReader, slave.registerCount);
+        if (!names.insert(channel.name).second) {
+            channelReader.fail(channelReader.require("name"), "name",
+                               std::format("'{}' is used twice in this slave", channel.name));
+        }
+        slave.channels.push_back(std::move(channel));
+    }
+    return slave;
+}
+
+}  // namespace
+
+GatewayConfig parseConfig(std::string_view text, std::string_view sourceName) {
+    toml::table root;
+    try {
+        root = toml::parse(text, sourceName);
+    } catch (const toml::parse_error& e) {
+        throw ConfigError(
+            std::format("{}:{}: {}", sourceName, e.source().begin.line, e.description()));
+    }
+
+    const TableReader reader{root, "", sourceName};
+    reader.rejectUnknownKeys({"opcua", "slave"});
+
+    GatewayConfig config;
+    const TableReader opcua = reader.child(reader.table("opcua"), "opcua");
+    opcua.rejectUnknownKeys({"port"});
+    config.opcUaPort = static_cast<std::uint16_t>(opcua.integer("port", 1, 65535));
+
+    const toml::array& slaves = reader.tables("slave");
+    std::set<std::string> names;
+    for (std::size_t i = 0; i < slaves.size(); ++i) {
+        const TableReader slaveReader =
+            reader.child(*slaves.get(i)->as_table(), std::format("slave[{}]", i));
+        SlaveConfig slave = parseSlave(slaveReader);
+        if (!names.insert(slave.name).second) {
+            slaveReader.fail(slaveReader.require("name"), "name",
+                             std::format("'{}' is used twice", slave.name));
+        }
+        config.slaves.push_back(std::move(slave));
+    }
+    return config;
+}
+
+GatewayConfig loadConfig(const std::filesystem::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    if (!file) {
+        throw ConfigError(std::format("{}: cannot open file", path.string()));
+    }
+    std::ostringstream text;
+    text << file.rdbuf();
+    return parseConfig(text.str(), path.string());
+}
+
+}  // namespace gateway

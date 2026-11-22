@@ -1,9 +1,10 @@
-// OPC-UA-Server, der die Messgrößen des Modbus-Slaves als Variablen bereitstellt.
+// OPC-UA-Server, der die Messgrößen eines Modbus-Slaves als Variablen bereitstellt.
 // Jede Variable liest beim Zugriff den aktuellen Stand aus dem ValueStore und
 // liefert Wert, Quell-Zeitstempel und Status (Q-F1, Q-F2, Q-Z4, L-F2). Der Server
 // greift selbst nur in seinem eigenen Thread auf open62541 zu.
 #pragma once
 
+#include "config.hpp"
 #include "value_store.hpp"
 
 #include <atomic>
@@ -15,7 +16,7 @@ namespace gateway {
 
 class OpcUaServer {
 public:
-    OpcUaServer(ValueStore& store, std::uint16_t port);
+    OpcUaServer(ValueStore& store, SlaveConfig slave, std::uint16_t port);
     ~OpcUaServer();
 
     OpcUaServer(const OpcUaServer&) = delete;
@@ -35,6 +36,8 @@ private:
     void addSlaveNodes();
 
     ValueStore& store_;
+    // Eigene Kopie, damit die Zeiger in contexts_ so lange gültig bleiben wie der Server
+    const SlaveConfig slave_;
     UA_Server* server_ = nullptr;
     UA_UInt16 namespaceIndex_ = 0;
     std::vector<NodeContext> contexts_;

@@ -4,13 +4,13 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace gateway {
 
 namespace {
 
 constexpr const char* kNamespaceUri = "urn:ba-retrofit-gateway";
-constexpr const char* kSlaveName = "ModbusSlave";
 
 // Statuscode je Messgröße: zuerst der Zustand der Verbindung, dann der Wert selbst
 UA_StatusCode statusFor(const Sample& sample, bool hasValue) {
@@ -107,15 +107,47 @@ UA_StatusCode writeValue(UA_Server* /*server*/, const UA_NodeId* /*sessionId*/,
     return ctx->serving->load() ? UA_STATUSCODE_BADNOTWRITABLE : UA_STATUSCODE_GOOD;
 }
 
+// Clients dürfen den Adressraum nicht verändern: Knoten und Referenzen anlegen oder
+// löschen bleibt dem Gateway selbst vorbehalten (Q-S1). Ohne diese Sperre erlaubt die
+// Standard-Zugriffskontrolle von open62541 auch anonymen Clients AddNodes und DeleteNodes.
+UA_Boolean denyAddNode(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                       const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                       const UA_AddNodesItem* /*item*/) {
+    return false;
+}
+
+UA_Boolean denyAddReference(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                            const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                            const UA_AddReferencesItem* /*item*/) {
+    return false;
+}
+
+UA_Boolean denyDeleteNode(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                          const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                          const UA_DeleteNodesItem* /*item*/) {
+    return false;
+}
+
+UA_Boolean denyDeleteReference(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                               const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                               const UA_DeleteReferencesItem* /*item*/) {
+    return false;
+}
+
 }  // namespace
 
-OpcUaServer::OpcUaServer(ValueStore& store, std::uint16_t port) : store_(store) {
+OpcUaServer::OpcUaServer(ValueStore& store, SlaveConfig slave, std::uint16_t port)
+    : store_(store), slave_(std::move(slave)) {
     // Ohne Verschlüsselung, anonymer Zugang
     UA_ServerConfig config{};
     if (UA_ServerConfig_setMinimal(&config, port, nullptr) != UA_STATUSCODE_GOOD) {
         UA_ServerConfig_clean(&config);
         throw std::runtime_error("UA_ServerConfig_setMinimal failed");
     }
+    config.accessControl.allowAddNode = denyAddNode;
+    config.accessControl.allowAddReference = denyAddReference;
+    config.accessControl.allowDeleteNode = denyDeleteNode;
+    config.accessControl.allowDeleteReference = denyDeleteReference;
     server_ = UA_Server_newWithConfig(&config);
     if (server_ == nullptr) {
         throw std::runtime_error("UA_Server_newWithConfig failed");
@@ -134,31 +166,31 @@ UA_StatusCode OpcUaServer::run(volatile UA_Boolean& running) {
 void OpcUaServer::addSlaveNodes() {
     // Objekt für den Slave unter Objects
     UA_ObjectAttributes objAttr = UA_ObjectAttributes_default;
-    objAttr.displayName = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(kSlaveName));
+    const std::string& slaveName = slave_.name;
+    objAttr.displayName = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(slaveName.c_str()));
     objAttr.description = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"),
                                            const_cast<char*>("Brownfield machine (Modbus TCP slave)"));
-    const UA_NodeId slaveId = UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(kSlaveName));
+    const UA_NodeId slaveId = UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(slaveName.c_str()));
     check(UA_Server_addObjectNode(server_, slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER), UA_NODEID_NUMERIC(0, UA_NS0ID_ORGANIZES),
-                            UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>(kSlaveName)),
+                            UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>(slaveName.c_str())),
                             UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE), objAttr, nullptr, nullptr),
-          kSlaveName);
+          slaveName);
 
     // Kontexte vorab anlegen, damit die Zeiger darauf gültig bleiben
-    contexts_.reserve(kChannels.size() + 1);
-    for (const auto& channel : kChannels) {
+    contexts_.reserve(slave_.channels.size() + 1);
+    for (const auto& channel : slave_.channels) {
         contexts_.push_back({&store_, &channel, &serving_});
     }
     contexts_.push_back({&store_, nullptr, &serving_});
 
     const UA_DataSource source{readValue, writeValue};
 
-    for (std::size_t i = 0; i < kChannels.size(); ++i) {
-        const Channel& channel = kChannels[i];
-        const std::string name{channel.name};
-        const std::string nodeName = std::string{kSlaveName} + "." + name;
+    for (std::size_t i = 0; i < slave_.channels.size(); ++i) {
+        const Channel& channel = slave_.channels[i];
+        const std::string& name = channel.name;
+        const std::string nodeName = slaveName + "." + name;
         // Einheit steht in der Beschreibung der Variable
-        const std::string description =
-            channel.unit.empty() ? name : name + " in " + std::string{channel.unit};
+        const std::string description = channel.unit.empty() ? name : name + " in " + channel.unit;
 
         UA_VariableAttributes attr = UA_VariableAttributes_default;
         attr.displayName = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(name.c_str()));
@@ -186,12 +218,13 @@ void OpcUaServer::addSlaveNodes() {
     stateAttr.valueRank = UA_VALUERANK_SCALAR;
     stateAttr.accessLevel = UA_ACCESSLEVELMASK_READ;
     stateAttr.userAccessLevel = UA_ACCESSLEVELMASK_READ;
+    const std::string stateNodeName = slaveName + ".ConnectionState";
     check(UA_Server_addDataSourceVariableNode(
-        server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>("ModbusSlave.ConnectionState")),
+        server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(stateNodeName.c_str())),
         slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
         UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>("ConnectionState")),
         UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), stateAttr, source, &contexts_.back(), nullptr),
-          "ModbusSlave.ConnectionState");
+          stateNodeName);
 }
 
 }  // namespace gateway

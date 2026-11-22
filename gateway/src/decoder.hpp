@@ -1,12 +1,12 @@
 // Umrechnung der Modbus-Rohwerte in Messgrößen mit Bedeutung
 // (Q-F1: Typ, Vorzeichen, Einheit, Wortreihenfolge; Q-F2: 0x8000 = kein Wert).
+// Die Registerbelegung selbst steht in der Konfigurationsdatei (config.hpp).
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <string_view>
+#include <string>
 
 namespace gateway {
 
@@ -17,28 +17,21 @@ enum class RegisterType {
     UInt32Be,  // zwei Register, oberes Wort zuerst (Big Endian)
 };
 
+// Anzahl der Register, die ein Wert dieses Typs belegt
+constexpr int registerWidth(RegisterType type) {
+    return type == RegisterType::UInt32Be ? 2 : 1;
+}
+
 // Beschreibung einer Messgröße in der Registerbelegung
 struct Channel {
-    std::string_view name;
-    std::string_view unit;
-    int offset;          // Index des (ersten) Registers im gelesenen Block
-    RegisterType type;
-    double scale;        // physikalischer Wert = Rohwert * scale
-    int decimals;        // Nachkommastellen für die Ausgabe
-    bool noValueMarker;  // true: 0x8000 bedeutet „Sensor liefert keinen Wert“
+    std::string name;
+    std::string unit;
+    int offset = 0;                          // Index des (ersten) Registers im gelesenen Block
+    RegisterType type = RegisterType::UInt16;
+    double scale = 1.0;                      // physikalischer Wert = Rohwert * scale
+    int decimals = 0;                        // Nachkommastellen, auf die gerundet wird
+    bool noValueMarker = false;              // true: 0x8000 bedeutet „Sensor liefert keinen Wert“
 };
-
-// Registerbelegung des Modbus-Slaves (05_Hardware_und_Messaufbau.md, Stand 17. Oktober 2026)
-inline constexpr int kRegisterCount = 8;
-inline constexpr std::array<Channel, 7> kChannels{{
-    {"counter", "", 0, RegisterType::UInt16, 1.0, 0, false},
-    {"runtime", "s", 1, RegisterType::UInt32Be, 1.0, 0, false},
-    {"temperature", "°C", 3, RegisterType::Int16, 0.01, 2, true},
-    {"accel_x", "mg", 4, RegisterType::Int16, 1.0, 0, true},
-    {"accel_y", "mg", 5, RegisterType::Int16, 1.0, 0, true},
-    {"accel_z", "mg", 6, RegisterType::Int16, 1.0, 0, true},
-    {"vibration", "mg", 7, RegisterType::UInt16, 1.0, 0, true},
-}};
 
 inline constexpr std::uint16_t kNoValue = 0x8000;
 
