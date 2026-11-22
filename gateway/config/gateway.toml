@@ -1,0 +1,90 @@
+# Konfiguration des Retrofit-Gateways
+#
+# Das Gateway liest diese Datei beim Start. Ohne Argument nimmt es diese Datei im
+# Quellordner, sonst den Pfad aus dem ersten Argument: ./gateway <datei.toml>
+# Alle Schlüssel sind Pflicht; unbekannte Schlüssel gelten als Fehler.
+
+[opcua]
+port = 4840                    # Standardport für OPC UA
+
+# Ein [[slave]]-Block je Modbus-TCP-Slave
+[[slave]]
+name = "ModbusSlave"           # Objekt im OPC-UA-Adressraum: Buchstaben, Ziffern, '_' oder '-'
+host = "192.168.0.120"
+port = 502
+unit_id = 1
+poll_interval_ms = 1000        # Abfragetakt
+response_timeout_ms = 500      # kürzer als der Takt, damit ein Ausfall im selben Zyklus auffällt
+failures_until_offline = 3     # ausbleibende Antworten in Folge, bis der Slave als ausgefallen gilt
+first_register = 0             # Input Register 0 bis 7, gelesen in einer Anfrage (FC 04)
+register_count = 8
+
+# Registerbelegung (05_Hardware_und_Messaufbau.md, Stand 17. Oktober 2026)
+#   offset           Index des (ersten) Registers im gelesenen Block
+#   type             uint16 | int16 (Zweierkomplement) | uint32_be (zwei Register, oberes Wort zuerst)
+#   scale            physikalischer Wert = Rohwert * scale
+#   decimals         Nachkommastellen, auf die gerundet wird
+#   no_value_marker  true: 0x8000 bedeutet „Sensor liefert keinen Wert“
+
+  [[slave.channel]]
+  name = "counter"             # steigt jede Sekunde um 1
+  unit = ""
+  offset = 0
+  type = "uint16"
+  scale = 1
+  decimals = 0
+  no_value_marker = false
+
+  [[slave.channel]]
+  name = "runtime"
+  unit = "s"
+  offset = 1
+  type = "uint32_be"
+  scale = 1
+  decimals = 0
+  no_value_marker = false
+
+  [[slave.channel]]
+  name = "temperature"         # DS18B20, Register in 1/100 °C
+  unit = "°C"
+  offset = 3
+  type = "int16"
+  scale = 0.01
+  decimals = 2
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "accel_x"             # MPU-6050, Messbereich ±2 g
+  unit = "mg"
+  offset = 4
+  type = "int16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "accel_y"
+  unit = "mg"
+  offset = 5
+  type = "int16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "accel_z"
+  unit = "mg"
+  offset = 6
+  type = "int16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "vibration"           # Effektivwert über 1 s, Schwerkraft herausgerechnet
+  unit = "mg"
+  offset = 7
+  type = "uint16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true

@@ -26,7 +26,7 @@ public:
         : table_(table), path_(std::move(path)), source_(source) {}
 
     // Reader für eine untergeordnete Tabelle, z. B. slave[0].channel[2]
-    TableReader child(const toml::table& table, std::string_view name) const {
+    [[nodiscard]] TableReader child(const toml::table& table, std::string_view name) const {
         return TableReader{table, pathOf(name), source_};
     }
 
@@ -36,7 +36,7 @@ public:
                                       pathOf(key), message));
     }
 
-    std::string pathOf(std::string_view key) const {
+    [[nodiscard]] std::string pathOf(std::string_view key) const {
         return path_.empty() ? std::string{key} : std::format("{}.{}", path_, key);
     }
 
@@ -49,7 +49,7 @@ public:
         }
     }
 
-    const toml::node& require(std::string_view key) const {
+    [[nodiscard]] const toml::node& require(std::string_view key) const {
         const toml::node* node = table_.get(key);
         if (node == nullptr) {
             fail(table_, key, "missing");
@@ -57,7 +57,7 @@ public:
         return *node;
     }
 
-    std::int64_t integer(std::string_view key, std::int64_t min, std::int64_t max) const {
+    [[nodiscard]] std::int64_t integer(std::string_view key, std::int64_t min, std::int64_t max) const {
         const toml::node& node = require(key);
         if (!node.is_integer()) {
             fail(node, key, "must be an integer");
@@ -70,7 +70,7 @@ public:
     }
 
     // Ganzzahl oder Gleitkommazahl, z. B. scale = 1 oder scale = 0.01
-    double number(std::string_view key) const {
+    [[nodiscard]] double number(std::string_view key) const {
         const toml::node& node = require(key);
         if (node.is_integer()) {
             return static_cast<double>(node.as_integer()->get());
@@ -81,7 +81,7 @@ public:
         fail(node, key, "must be a number");
     }
 
-    std::string string(std::string_view key) const {
+    [[nodiscard]] std::string string(std::string_view key) const {
         const toml::node& node = require(key);
         if (!node.is_string()) {
             fail(node, key, "must be a string");
@@ -91,7 +91,7 @@ public:
 
     // Name für den OPC-UA-Adressraum: nicht leer, nur Buchstaben, Ziffern, '_' und '-',
     // weil die NodeIds aus den Namen mit '.' zusammengesetzt werden
-    std::string name(std::string_view key) const {
+    [[nodiscard]] std::string name(std::string_view key) const {
         std::string value = string(key);
         const bool valid = !value.empty() && std::ranges::all_of(value, [](unsigned char c) {
             return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
@@ -105,7 +105,7 @@ public:
         return value;
     }
 
-    bool boolean(std::string_view key) const {
+    [[nodiscard]] bool boolean(std::string_view key) const {
         const toml::node& node = require(key);
         if (!node.is_boolean()) {
             fail(node, key, "must be true or false");
@@ -114,7 +114,7 @@ public:
     }
 
     // Ein Array aus Tabellen ([[key]]) mit mindestens einem Eintrag
-    const toml::array& tables(std::string_view key) const {
+    [[nodiscard]] const toml::array& tables(std::string_view key) const {
         const toml::node& node = require(key);
         const toml::array* array = node.as_array();
         if (array == nullptr || array->empty() || !array->is_array_of_tables()) {
@@ -124,7 +124,7 @@ public:
     }
 
     // Eine Tabelle ([key])
-    const toml::table& table(std::string_view key) const {
+    [[nodiscard]] const toml::table& table(std::string_view key) const {
         const toml::node& node = require(key);
         if (!node.is_table()) {
             fail(node, key, std::format("must be a [{}] table", pathOf(key)));
