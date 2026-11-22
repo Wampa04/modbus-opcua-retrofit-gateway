@@ -7,7 +7,7 @@ namespace gateway {
 
 std::optional<double> decode(const Channel& channel, std::span<const std::uint16_t> regs) {
     const auto offset = static_cast<std::size_t>(channel.offset);
-    const std::size_t width = channel.type == RegisterType::UInt32Be ? 2 : 1;
+    const auto width = static_cast<std::size_t>(registerWidth(channel.type));
     if (channel.offset < 0 || offset + width > regs.size()) {
         return std::nullopt;
     }

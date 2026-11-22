@@ -1,12 +1,11 @@
-// Letzter gelesener Registerstand des Slaves mit Zeitpunkt und Qualität.
+// Letzter gelesener Registerstand eines Slaves mit Zeitpunkt und Qualität.
 // Der Abfrage-Thread schreibt, der OPC-UA-Server liest; ein Mutex trennt beide.
 #pragma once
 
-#include "decoder.hpp"
-
-#include <array>
 #include <cstdint>
 #include <mutex>
+#include <span>
+#include <vector>
 
 namespace gateway {
 
@@ -19,16 +18,16 @@ enum class SampleQuality {
 };
 
 struct Sample {
-    std::array<std::uint16_t, kRegisterCount> regs{};
+    std::vector<std::uint16_t> regs;
     std::int64_t sourceTime = 0;  // UA_DateTime der letzten beantworteten Abfrage
     SampleQuality quality = SampleQuality::WaitingForData;
 };
 
 class ValueStore {
 public:
-    void storeGood(const std::array<std::uint16_t, kRegisterCount>& regs, std::int64_t time) {
+    void storeGood(std::span<const std::uint16_t> regs, std::int64_t time) {
         std::scoped_lock lock{mutex_};
-        sample_.regs = regs;
+        sample_.regs.assign(regs.begin(), regs.end());
         sample_.sourceTime = time;
         sample_.quality = SampleQuality::Good;
     }

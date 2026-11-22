@@ -1,5 +1,7 @@
 // Prüft die Umrechnung mit Werten aus dem Steckbrief und vom Modbus-Slave.
 // Ohne Test-Framework: jeder Fehlschlag wird ausgegeben, der Exit-Code zählt.
+// Die Kanäle entsprechen der Registerbelegung in config/gateway.toml; die Datei selbst
+// prüft config_test.
 
 #include "decoder.hpp"
 
@@ -16,8 +18,19 @@ namespace {
 
 int g_failures = 0;
 
+using gateway::RegisterType;
+const std::array<gateway::Channel, 7> kChannels{{
+    {"counter", "", 0, RegisterType::UInt16, 1.0, 0, false},
+    {"runtime", "s", 1, RegisterType::UInt32Be, 1.0, 0, false},
+    {"temperature", "°C", 3, RegisterType::Int16, 0.01, 2, true},
+    {"accel_x", "mg", 4, RegisterType::Int16, 1.0, 0, true},
+    {"accel_y", "mg", 5, RegisterType::Int16, 1.0, 0, true},
+    {"accel_z", "mg", 6, RegisterType::Int16, 1.0, 0, true},
+    {"vibration", "mg", 7, RegisterType::UInt16, 1.0, 0, true},
+}};
+
 const gateway::Channel& channel(std::string_view name) {
-    for (const auto& c : gateway::kChannels) {
+    for (const auto& c : kChannels) {
         if (c.name == name) {
             return c;
         }
