@@ -1,12 +1,15 @@
-"""Erzeugt die Konfigurationen für die Skalierbarkeitsmessung (1, 5, 10 und 20 Slaves).
+"""Erzeugt die Konfigurationen für die Messreihen (1, 5, 10 und 20 Slaves).
 
 Aufruf: python make_scale_configs.py [--sim-host 192.168.0.100] [--base-port 5020]
+                                     [--poll-interval-ms 100] [--response-timeout-ms 50]
 
 Liest gateway/config/gateway.toml (realer Slave als erster [[slave]]) und schreibt
 gateway/config/scale_01.toml, scale_05.toml, scale_10.toml und scale_20.toml: jeweils
 der reale Slave plus simulierte Slaves (sim_slaves.py) mit derselben Registerbelegung
-und denselben Abfrageparametern. Die erzeugten Dateien nicht von Hand ändern, sondern
-gateway.toml anpassen und dieses Skript erneut ausführen. Braucht Python ab 3.11 (tomllib).
+und denselben Abfrageparametern. Abfragetakt und Zeitüberschreitung gelten für die
+Messreihen (100 ms und 50 ms, festgelegt am 28. November 2026) und ersetzen die Werte aus
+gateway.toml. Die erzeugten Dateien nicht von Hand ändern, sondern gateway.toml anpassen und
+dieses Skript erneut ausführen. Braucht Python ab 3.11 (tomllib).
 """
 import argparse
 import tomllib
@@ -45,14 +48,19 @@ def main():
     parser = argparse.ArgumentParser(description="Generate gateway configs for the scalability tests")
     parser.add_argument("--sim-host", default="192.168.0.100", help="host running sim_slaves.py")
     parser.add_argument("--base-port", type=int, default=5020, help="port of the first simulated slave")
+    parser.add_argument("--poll-interval-ms", type=int, default=100, help="poll interval for the measurements")
+    parser.add_argument("--response-timeout-ms", type=int, default=50, help="response timeout for the measurements")
     args = parser.parse_args()
 
     with open(CONFIG_DIR / "gateway.toml", "rb") as file:
         base = tomllib.load(file)
-    real = base["slave"][0]
+    # Abfrageparameter der Messreihen statt des normalen Betriebs
+    real = dict(base["slave"][0], poll_interval_ms=args.poll_interval_ms,
+                response_timeout_ms=args.response_timeout_ms)
 
     for size in SIZES:
-        lines = [f"# Skalierbarkeitsmessung mit {size} Slave(s): realer Slave plus {size - 1} simulierte",
+        lines = [f"# Messreihe mit {size} Slave(s): realer Slave plus {size - 1} simulierte, "
+                 f"Abfragetakt {args.poll_interval_ms} ms, Zeitüberschreitung {args.response_timeout_ms} ms",
                  "# Erzeugt von tools/make_scale_configs.py aus gateway.toml, nicht von Hand ändern.",
                  "# Simulierte Slaves: python tools/sim_slaves.py --count 19 auf dem Desktop-Rechner",
                  "",

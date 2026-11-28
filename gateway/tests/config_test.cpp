@@ -111,7 +111,8 @@ void testShippedConfig() {
           "shipped: runtime channel");
 }
 
-// Messkonfigurationen: realer Slave zuerst, dann Sim01, Sim02, ... auf aufsteigenden Ports
+// Messkonfigurationen: realer Slave zuerst, dann Sim01, Sim02, ... auf aufsteigenden Ports;
+// alle mit dem Abfragetakt der Messreihen (100 ms, Zeitüberschreitung 50 ms)
 void testScaleConfigs() {
     const std::filesystem::path dir = std::filesystem::path{GATEWAY_DEFAULT_CONFIG}.parent_path();
     const auto shipped = gateway::loadConfig(GATEWAY_DEFAULT_CONFIG);
@@ -125,14 +126,18 @@ void testScaleConfigs() {
                 continue;
             }
             check(config.slaves.front().name == "ModbusSlave", label + ": real slave first");
+            check(!config.logValues, label + ": value lines off");
+            for (const auto& s : config.slaves) {
+                check(s.pollInterval.count() == 100 && s.responseTimeout.count() == 50,
+                      std::format("{}: {} polls every 100 ms with 50 ms timeout", label, s.name));
+            }
             for (std::size_t i = 1; i < size; ++i) {
                 const auto& s = config.slaves[i];
                 check(s.name == std::format("Sim{:02d}", i) && s.host == "192.168.0.100" &&
                           s.port == static_cast<int>(5019 + i),
                       std::format("{}: slave {} name and address", label, i));
-                check(s.channels.size() == shipped.slaves.front().channels.size() &&
-                          s.pollInterval == shipped.slaves.front().pollInterval,
-                      std::format("{}: slave {} same register map and interval", label, i));
+                check(s.channels.size() == shipped.slaves.front().channels.size(),
+                      std::format("{}: slave {} same register map", label, i));
             }
         } catch (const std::exception& e) {
             ++g_failures;

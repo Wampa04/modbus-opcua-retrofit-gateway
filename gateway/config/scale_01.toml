@@ -1,4 +1,4 @@
-# Skalierbarkeitsmessung mit 1 Slave(s): realer Slave plus 0 simulierte
+# Messreihe mit 1 Slave(s): realer Slave plus 0 simulierte, Abfragetakt 100 ms, Zeitüberschreitung 50 ms
 # Erzeugt von tools/make_scale_configs.py aus gateway.toml, nicht von Hand ändern.
 # Simulierte Slaves: python tools/sim_slaves.py --count 19 auf dem Desktop-Rechner
 
@@ -14,8 +14,8 @@ name = "ModbusSlave"
 host = "192.168.0.120"
 port = 502
 unit_id = 1
-poll_interval_ms = 1000
-response_timeout_ms = 500
+poll_interval_ms = 100
+response_timeout_ms = 50
 failures_until_offline = 3
 first_register = 0
 register_count = 8
