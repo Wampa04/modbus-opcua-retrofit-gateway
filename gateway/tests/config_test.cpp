@@ -29,6 +29,10 @@ void check(bool ok, std::string_view what) {
 constexpr std::string_view kValid = R"(
 [opcua]
 port = 4840
+min_publishing_interval_ms = 5
+
+[log]
+values = false
 
 [[slave]]
 name = "S1"
@@ -79,7 +83,8 @@ void expectError(std::string_view what, const std::string& text, std::string_vie
 
 void testShippedConfig() {
     const auto config = gateway::loadConfig(GATEWAY_DEFAULT_CONFIG);
-    check(config.opcUaPort == 4840, "shipped: opcua port");
+    check(config.opcua.port == 4840 && config.opcua.minPublishingIntervalMs == 5.0,
+          "shipped: opcua port and minimum publishing interval");
     check(config.slaves.size() == 1, "shipped: one slave");
     if (config.slaves.size() != 1) {
         return;
@@ -183,7 +188,13 @@ int main() {
     }
 
     expectError("syntax", replaced("port = 4840", "port = "), "test.toml:3");
-    expectError("missing key", replaced("unit_id = 1\n", ""), "test.toml:5: slave[0].unit_id: missing");
+    expectError("publishing interval too small",
+                replaced("min_publishing_interval_ms = 5", "min_publishing_interval_ms = 0.5"),
+                "opcua.min_publishing_interval_ms: must be between 1 and 60000");
+    expectError("missing log table", replaced("[log]\nvalues = false\n", ""), "log: missing");
+    expectError("log not bool", replaced("values = false", "values = 0"),
+                "log.values: must be true or false");
+    expectError("missing key", replaced("unit_id = 1\n", ""), "test.toml:9: slave[0].unit_id: missing");
     expectError("unknown key", replaced("poll_interval_ms", "poll_intervall_ms"),
                 "slave[0].poll_intervall_ms: unknown key");
     expectError("wrong type", replaced("port = 502", "port = \"502\""),
@@ -202,7 +213,8 @@ int main() {
                 "slave[0].channel[0].scale: must be a finite number other than 0");
     expectError("no channel", replaced("  [[slave.channel]]", "  [slave.unused]"),
                 "slave[0].unused: unknown key");
-    expectError("no slave", "[opcua]\nport = 4840\n", "slave: missing");
+    expectError("no slave", "[opcua]\nport = 4840\nmin_publishing_interval_ms = 5\n[log]\nvalues = true\n",
+                "slave: missing");
     expectError("empty file", "", "test.toml:1: opcua: missing");
     expectError("duplicate channel",
                 std::string{kValid} + R"(

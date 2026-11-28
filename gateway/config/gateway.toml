@@ -6,6 +6,12 @@
 
 [opcua]
 port = 4840                    # Standardport für OPC UA
+# Untergrenze für das Sendeintervall der Abonnements in ms. OPC UA verschickt Meldungen nur in
+# diesem Takt; es begrenzt die Latenz nach unten (L-P1). Messreihen mit 5 ms.
+min_publishing_interval_ms = 5
+
+[log]
+values = true                  # jede gelesene Wertezeile ausgeben; für Messläufe false
 
 # Ein [[slave]]-Block je Modbus-TCP-Slave
 [[slave]]

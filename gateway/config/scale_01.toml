@@ -4,6 +4,10 @@
 
 [opcua]
 port = 4840
+min_publishing_interval_ms = 5
+
+[log]
+values = false  # Messläufe ohne Wertezeilen
 
 [[slave]]
 name = "ModbusSlave"

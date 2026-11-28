@@ -1,30 +1,31 @@
 // OPC-UA-Server, der die Messgrößen der Modbus-Slaves als Variablen bereitstellt:
-// je Slave ein Objekt unter Objects, darunter je Messgröße eine Variable.
-// Jede Variable liest beim Zugriff den aktuellen Stand aus dem ValueStore ihres Slaves
-// und liefert Wert, Quell-Zeitstempel und Status (Q-F1, Q-F2, Q-Z4, L-F2). Der Server
-// greift selbst nur in seinem eigenen Thread auf open62541 zu.
+// je Slave ein Objekt unter Objects, darunter je Messgröße eine Variable und ConnectionState.
+// Die Abfrage-Threads schreiben nach jeder Abfrage Wert, Quell-Zeitstempel und Status in die
+// Variablen (Q-F1, Q-F2, Q-Z4, L-F2). Weil jeder neue Wert geschrieben wird, bekommt ein Client
+// mit Abtastintervall 0 jede Änderung ohne zyklisches Abtasten; es bleibt nur das Sendeintervall
+// des Abonnements, dessen Untergrenze die Konfiguration festlegt.
 #pragma once
 
 #include "config.hpp"
 #include "value_store.hpp"
 
-#include <atomic>
+#include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <open62541/server.h>
+#include <string>
 #include <vector>
+
+// update() wird aus den Abfrage-Threads parallel zum Server-Thread aufgerufen; das setzt
+// ein threadsicher gebautes open62541 voraus
+#if UA_MULTITHREADING < 100
+#error "open62541 must be built with UA_MULTITHREADING >= 100"
+#endif
 
 namespace gateway {
 
-// Ein Slave aus Sicht des Servers: seine Konfiguration und woher die Werte kommen
-struct ServedSlave {
-    SlaveConfig config;
-    const ValueStore* store;
-};
-
 class OpcUaServer {
 public:
-    OpcUaServer(std::vector<ServedSlave> slaves, std::uint16_t port);
+    OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& config);
     ~OpcUaServer();
 
     OpcUaServer(const OpcUaServer&) = delete;
@@ -33,24 +34,22 @@ public:
     // Läuft, bis running auf false gesetzt wird (blockiert)
     UA_StatusCode run(volatile UA_Boolean& running);
 
-    // Kontext je Variable: woher der Datenquellen-Callback seinen Wert nimmt
-    struct NodeContext {
-        const ValueStore* store;
-        const Channel* channel;            // nullptr: Variable ConnectionState
-        const std::atomic<bool>* serving;  // false, solange die Knoten noch angelegt werden
-    };
+    // Schreibt den Stand eines Slaves (Index wie in der Konfiguration) in seine Variablen.
+    // Liefert den ersten Fehler beim Schreiben oder UA_STATUSCODE_GOOD.
+    UA_StatusCode update(std::size_t slave, const Sample& sample);
 
 private:
-    void addSlaveNodes(const ServedSlave& slave);
+    struct SlaveNodes {
+        SlaveConfig config;
+        std::vector<std::string> channelNodeIds;  // je Kanal, Reihenfolge wie config.channels
+        std::string stateNodeId;
+    };
 
-    // Eigene Kopie der Konfiguration, damit die Zeiger in contexts_ so lange gültig
-    // bleiben wie der Server
-    const std::vector<ServedSlave> slaves_;
+    void addSlaveNodes(const SlaveNodes& slave);
+
+    std::vector<SlaveNodes> slaves_;
     UA_Server* server_ = nullptr;
     UA_UInt16 namespaceIndex_ = 0;
-    // deque statt vector: Elemente behalten beim Anhängen ihre Adresse
-    std::deque<NodeContext> contexts_;
-    std::atomic<bool> serving_{false};
 };
 
 }  // namespace gateway

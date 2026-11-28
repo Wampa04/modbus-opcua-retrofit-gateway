@@ -13,6 +13,7 @@
 #include <open62541/types.h>
 
 #include <chrono>
+#include <cstddef>
 #include <csignal>
 #include <cstdint>
 #include <exception>
@@ -69,8 +70,10 @@ struct SlaveRuntime {
     gateway::ModbusSlave modbus;
 };
 
-// Fragt einen Slave im festen Takt ab und legt jedes Ergebnis in seinem ValueStore ab
-void pollLoop(SlaveRuntime& runtime) {
+// Fragt einen Slave im festen Takt ab, legt jedes Ergebnis in seinem ValueStore ab und
+// schreibt den neuen Stand sofort in die OPC-UA-Variablen des Slaves
+void pollLoop(SlaveRuntime& runtime, gateway::OpcUaServer& server, std::size_t index,
+              bool logValues) {
     const gateway::SlaveConfig& config = runtime.config;
     gateway::ModbusSlave& slave = runtime.modbus;
     std::vector<std::uint16_t> regs(static_cast<std::size_t>(config.registerCount));
@@ -90,7 +93,10 @@ void pollLoop(SlaveRuntime& runtime) {
                     std::println("[{}] {}: slave {} again after {} missed polls", timestamp(),
                                  config.name, gateway::toString(slave.state()), failuresBefore);
                 }
-                std::println("[{}] {}: {}", timestamp(), config.name, formatValues(config, regs));
+                if (logValues) {
+                    std::println("[{}] {}: {}", timestamp(), config.name,
+                                 formatValues(config, regs));
+                }
                 break;
 
             case gateway::ReadResult::Exception:
@@ -114,6 +120,12 @@ void pollLoop(SlaveRuntime& runtime) {
                                  config.name);
                 }
                 break;
+        }
+
+        const UA_StatusCode written = server.update(index, runtime.store.get());
+        if (written != UA_STATUSCODE_GOOD) {
+            std::println("[{}] {}: warning: updating OPC UA variables failed: {}", timestamp(),
+                         config.name, UA_StatusCode_name(written));
         }
 
         // Fester Takt: die nächste Abfrage startet einen Takt nach der vorigen, nicht nach
@@ -147,12 +159,10 @@ int main(int argc, char* argv[]) {
         std::println("[{}] config {} with {} slave(s)", timestamp(), configPath.string(),
                      config.slaves.size());
 
-        // unique_ptr, weil die Threads und der Server Zeiger auf die Einträge halten
+        // unique_ptr, weil die Abfrage-Threads Referenzen auf die Einträge halten
         std::vector<std::unique_ptr<SlaveRuntime>> runtimes;
-        std::vector<gateway::ServedSlave> served;
         for (const auto& slaveConfig : config.slaves) {
-            auto& runtime = runtimes.emplace_back(std::make_unique<SlaveRuntime>(slaveConfig));
-            served.push_back({slaveConfig, &runtime->store});
+            runtimes.push_back(std::make_unique<SlaveRuntime>(slaveConfig));
             std::println("[{}] {}: polling {}:{} (unit {}, input registers {} to {}) every {} ms, "
                          "timeout {} ms",
                          timestamp(), slaveConfig.name, slaveConfig.host, slaveConfig.port,
@@ -161,13 +171,18 @@ int main(int argc, char* argv[]) {
                          slaveConfig.pollInterval.count(), slaveConfig.responseTimeout.count());
         }
 
-        gateway::OpcUaServer server{std::move(served), config.opcUaPort};
-        std::println("[{}] OPC UA server on port {}", timestamp(), config.opcUaPort);
+        gateway::OpcUaServer server{config.slaves, config.opcua};
+        std::println("[{}] OPC UA server on port {}, minimum publishing interval {} ms", timestamp(),
+                     config.opcua.port, config.opcua.minPublishingIntervalMs);
+        if (!config.logValues) {
+            std::println("[{}] value lines off (log.values = false)", timestamp());
+        }
 
         std::vector<std::thread> pollers;
         pollers.reserve(runtimes.size());
-        for (auto& runtime : runtimes) {
-            pollers.emplace_back(pollLoop, std::ref(*runtime));
+        for (std::size_t i = 0; i < runtimes.size(); ++i) {
+            pollers.emplace_back(pollLoop, std::ref(*runtimes[i]), std::ref(server), i,
+                                 config.logValues);
         }
 
         const UA_StatusCode status = server.run(g_running);

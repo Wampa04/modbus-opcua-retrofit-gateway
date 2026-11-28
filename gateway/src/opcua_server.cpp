@@ -52,59 +52,8 @@ const char* connectionStateText(SampleQuality quality) {
     return "unknown";
 }
 
-// Datenquellen-Callback: liefert bei jedem Lesen oder Abtasten den aktuellen Stand
-UA_StatusCode readValue(UA_Server* /*server*/, const UA_NodeId* /*sessionId*/,
-                        void* /*sessionContext*/, const UA_NodeId* /*nodeId*/, void* nodeContext,
-                        UA_Boolean includeSourceTimeStamp, const UA_NumericRange* range,
-                        UA_DataValue* dataValue) {
-    if (range != nullptr) {
-        dataValue->hasStatus = true;
-        dataValue->status = UA_STATUSCODE_BADINDEXRANGEINVALID;
-        return UA_STATUSCODE_GOOD;
-    }
-
-    const auto* ctx = static_cast<const OpcUaServer::NodeContext*>(nodeContext);
-
-    // Beim Anlegen prüft open62541 den Wert; dann gibt es noch keinen, die Variable bleibt leer
-    if (!ctx->serving->load()) {
-        return UA_STATUSCODE_GOOD;
-    }
-    const Sample sample = ctx->store->get();
-
-    if (ctx->channel == nullptr) {
-        UA_String text = UA_STRING(const_cast<char*>(connectionStateText(sample.quality)));
-        UA_Variant_setScalarCopy(&dataValue->value, &text, &UA_TYPES[UA_TYPES_STRING]);
-        dataValue->hasValue = true;
-        return UA_STATUSCODE_GOOD;
-    }
-
-    const auto value = decode(*ctx->channel, sample.regs);
-    const bool hasValue = value.has_value() && sample.quality != SampleQuality::WaitingForData;
-
-    const UA_StatusCode status = statusFor(sample, hasValue);
-    if (hasValue && !UA_StatusCode_isBad(status)) {
-        UA_Double v = *value;
-        UA_Variant_setScalarCopy(&dataValue->value, &v, &UA_TYPES[UA_TYPES_DOUBLE]);
-        dataValue->hasValue = true;
-    }
-    dataValue->hasStatus = status != UA_STATUSCODE_GOOD;
-    dataValue->status = status;
-
-    // Quell-Zeitstempel = Zeitpunkt der letzten beantworteten Modbus-Abfrage (L-F2)
-    if (includeSourceTimeStamp && sample.sourceTime != 0) {
-        dataValue->hasSourceTimestamp = true;
-        dataValue->sourceTimestamp = sample.sourceTime;
-    }
-    return UA_STATUSCODE_GOOD;
-}
-
-// Schreiben ist nicht vorgesehen (Q-S1). Nur beim Anlegen setzt open62541 einen
-// Startwert; den nimmt der Callback an und verwirft ihn.
-UA_StatusCode writeValue(UA_Server* /*server*/, const UA_NodeId* /*sessionId*/,
-                         void* /*sessionContext*/, const UA_NodeId* /*nodeId*/, void* nodeContext,
-                         const UA_NumericRange* /*range*/, const UA_DataValue* /*value*/) {
-    const auto* ctx = static_cast<const OpcUaServer::NodeContext*>(nodeContext);
-    return ctx->serving->load() ? UA_STATUSCODE_BADNOTWRITABLE : UA_STATUSCODE_GOOD;
+UA_LocalizedText text(const std::string& s) {
+    return UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(s.c_str()));
 }
 
 // Clients dürfen den Adressraum nicht verändern: Knoten und Referenzen anlegen oder
@@ -136,11 +85,19 @@ UA_Boolean denyDeleteReference(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
 
 }  // namespace
 
-OpcUaServer::OpcUaServer(std::vector<ServedSlave> slaves, std::uint16_t port)
-    : slaves_(std::move(slaves)) {
+OpcUaServer::OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& opcua) {
+    for (auto& slave : slaves) {
+        SlaveNodes nodes{std::move(slave), {}, {}};
+        for (const auto& channel : nodes.config.channels) {
+            nodes.channelNodeIds.push_back(nodes.config.name + "." + channel.name);
+        }
+        nodes.stateNodeId = nodes.config.name + ".ConnectionState";
+        slaves_.push_back(std::move(nodes));
+    }
+
     // Ohne Verschlüsselung, anonymer Zugang
     UA_ServerConfig config{};
-    if (UA_ServerConfig_setMinimal(&config, port, nullptr) != UA_STATUSCODE_GOOD) {
+    if (UA_ServerConfig_setMinimal(&config, opcua.port, nullptr) != UA_STATUSCODE_GOOD) {
         UA_ServerConfig_clean(&config);
         throw std::runtime_error("UA_ServerConfig_setMinimal failed");
     }
@@ -148,21 +105,32 @@ OpcUaServer::OpcUaServer(std::vector<ServedSlave> slaves, std::uint16_t port)
     config.accessControl.allowAddReference = denyAddReference;
     config.accessControl.allowDeleteNode = denyDeleteNode;
     config.accessControl.allowDeleteReference = denyDeleteReference;
+
+    // Untergrenze für Sende- und Abtastintervall der Abonnements; das Sendeintervall begrenzt
+    // die Latenz nach unten, weil Meldungen nur in diesem Takt verschickt werden (L-P1)
+    config.publishingIntervalLimits.min = opcua.minPublishingIntervalMs;
+    config.samplingIntervalLimits.min = opcua.minPublishingIntervalMs;
+
     server_ = UA_Server_newWithConfig(&config);
     if (server_ == nullptr) {
         throw std::runtime_error("UA_Server_newWithConfig failed");
     }
     namespaceIndex_ = UA_Server_addNamespace(server_, kNamespaceUri);
     try {
-        for (const auto& slave : slaves_) {
-            addSlaveNodes(slave);
+        for (std::size_t i = 0; i < slaves_.size(); ++i) {
+            addSlaveNodes(slaves_[i]);
+            // Startzustand: noch kein Wert gelesen
+            const UA_StatusCode status = update(i, Sample{});
+            if (status != UA_STATUSCODE_GOOD) {
+                throw std::runtime_error("initialising " + slaves_[i].config.name +
+                                         " failed: " + UA_StatusCode_name(status));
+            }
         }
     } catch (...) {
         // Der Destruktor läuft bei einer Ausnahme im Konstruktor nicht
         UA_Server_delete(server_);
         throw;
     }
-    serving_ = true;
 }
 
 OpcUaServer::~OpcUaServer() { UA_Server_delete(server_); }
@@ -171,44 +139,89 @@ UA_StatusCode OpcUaServer::run(volatile UA_Boolean& running) {
     return UA_Server_run(server_, &running);
 }
 
-void OpcUaServer::addSlaveNodes(const ServedSlave& slave) {
-    const SlaveConfig& config = slave.config;
+UA_StatusCode OpcUaServer::update(std::size_t index, const Sample& sample) {
+    const SlaveNodes& slave = slaves_.at(index);
+    const UA_DateTime now = UA_DateTime_now();
+    UA_StatusCode result = UA_STATUSCODE_GOOD;
+
+    for (std::size_t i = 0; i < slave.config.channels.size(); ++i) {
+        const auto value = decode(slave.config.channels[i], sample.regs);
+        const bool hasValue = value.has_value() && sample.quality != SampleQuality::WaitingForData;
+        const UA_StatusCode status = statusFor(sample, hasValue);
+
+        UA_DataValue dataValue;
+        UA_DataValue_init(&dataValue);
+        UA_Double v = hasValue ? *value : 0.0;
+        if (hasValue && !UA_StatusCode_isBad(status)) {
+            // Zeigt auf v; UA_Server_writeDataValue kopiert den Wert
+            UA_Variant_setScalar(&dataValue.value, &v, &UA_TYPES[UA_TYPES_DOUBLE]);
+            dataValue.hasValue = true;
+        }
+        dataValue.hasStatus = true;
+        dataValue.status = status;
+        // Quell-Zeitstempel = Zeitpunkt der letzten beantworteten Modbus-Abfrage (L-F2)
+        if (sample.sourceTime != 0) {
+            dataValue.hasSourceTimestamp = true;
+            dataValue.sourceTimestamp = sample.sourceTime;
+        }
+        dataValue.hasServerTimestamp = true;
+        dataValue.serverTimestamp = now;
+
+        const UA_NodeId nodeId = UA_NODEID_STRING(
+            namespaceIndex_, const_cast<char*>(slave.channelNodeIds[i].c_str()));
+        const UA_StatusCode written = UA_Server_writeDataValue(server_, nodeId, dataValue);
+        if (result == UA_STATUSCODE_GOOD) {
+            result = written;
+        }
+    }
+
+    // Zustand der Verbindung zum Slave (L-Z1)
+    UA_String state = UA_STRING(const_cast<char*>(connectionStateText(sample.quality)));
+    UA_Variant stateValue;
+    UA_Variant_setScalar(&stateValue, &state, &UA_TYPES[UA_TYPES_STRING]);
+    const UA_NodeId stateId =
+        UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(slave.stateNodeId.c_str()));
+    const UA_StatusCode written = UA_Server_writeValue(server_, stateId, stateValue);
+    return result == UA_STATUSCODE_GOOD ? written : result;
+}
+
+void OpcUaServer::addSlaveNodes(const SlaveNodes& slave) {
+    const std::string& slaveName = slave.config.name;
 
     // Objekt für den Slave unter Objects
     UA_ObjectAttributes objAttr = UA_ObjectAttributes_default;
-    const std::string& slaveName = config.name;
-    objAttr.displayName = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(slaveName.c_str()));
+    objAttr.displayName = text(slaveName);
     objAttr.description = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"),
                                            const_cast<char*>("Brownfield machine (Modbus TCP slave)"));
     const UA_NodeId slaveId = UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(slaveName.c_str()));
-    check(UA_Server_addObjectNode(server_, slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER), UA_NODEID_NUMERIC(0, UA_NS0ID_ORGANIZES),
-                            UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>(slaveName.c_str())),
-                            UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE), objAttr, nullptr, nullptr),
+    check(UA_Server_addObjectNode(server_, slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER),
+                                  UA_NODEID_NUMERIC(0, UA_NS0ID_ORGANIZES),
+                                  UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>(slaveName.c_str())),
+                                  UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE), objAttr, nullptr,
+                                  nullptr),
           slaveName);
 
-    const UA_DataSource source{readValue, writeValue};
-
-    for (const Channel& channel : config.channels) {
-        NodeContext& context = contexts_.emplace_back(slave.store, &channel, &serving_);
-        const std::string& name = channel.name;
-        const std::string nodeName = slaveName + "." + name;
+    for (std::size_t i = 0; i < slave.config.channels.size(); ++i) {
+        const Channel& channel = slave.config.channels[i];
+        const std::string& nodeName = slave.channelNodeIds[i];
         // Einheit steht in der Beschreibung der Variable
-        const std::string description = channel.unit.empty() ? name : name + " in " + channel.unit;
+        const std::string description =
+            channel.unit.empty() ? channel.name : channel.name + " in " + channel.unit;
 
         UA_VariableAttributes attr = UA_VariableAttributes_default;
-        attr.displayName = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(name.c_str()));
-        attr.description =
-            UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(description.c_str()));
+        attr.displayName = text(channel.name);
+        attr.description = text(description);
         attr.dataType = UA_TYPES[UA_TYPES_DOUBLE].typeId;
         attr.valueRank = UA_VALUERANK_SCALAR;
-        // Nur lesend (Q-S1)
+        // Für Clients nur lesend (Q-S1); das Gateway schreibt über die Admin-Sitzung
         attr.accessLevel = UA_ACCESSLEVELMASK_READ;
         attr.userAccessLevel = UA_ACCESSLEVELMASK_READ;
 
-        check(UA_Server_addDataSourceVariableNode(
-            server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(nodeName.c_str())), slaveId,
-            UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT), UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>(name.c_str())),
-            UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr, source, &context, nullptr),
+        check(UA_Server_addVariableNode(
+                  server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(nodeName.c_str())),
+                  slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+                  UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>(channel.name.c_str())),
+                  UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr, nullptr, nullptr),
               nodeName);
     }
 
@@ -221,14 +234,12 @@ void OpcUaServer::addSlaveNodes(const ServedSlave& slave) {
     stateAttr.valueRank = UA_VALUERANK_SCALAR;
     stateAttr.accessLevel = UA_ACCESSLEVELMASK_READ;
     stateAttr.userAccessLevel = UA_ACCESSLEVELMASK_READ;
-    const std::string stateNodeName = slaveName + ".ConnectionState";
-    NodeContext& stateContext = contexts_.emplace_back(slave.store, nullptr, &serving_);
-    check(UA_Server_addDataSourceVariableNode(
-        server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(stateNodeName.c_str())),
-        slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
-        UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>("ConnectionState")),
-        UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), stateAttr, source, &stateContext, nullptr),
-          stateNodeName);
+    check(UA_Server_addVariableNode(
+              server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(slave.stateNodeId.c_str())),
+              slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+              UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>("ConnectionState")),
+              UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), stateAttr, nullptr, nullptr),
+          slave.stateNodeId);
 }
 
 }  // namespace gateway

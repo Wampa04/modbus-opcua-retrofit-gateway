@@ -58,6 +58,10 @@ def main():
                  "",
                  "[opcua]",
                  f"port = {base['opcua']['port']}",
+                 f"min_publishing_interval_ms = {toml_value(base['opcua']['min_publishing_interval_ms'])}",
+                 "",
+                 "[log]",
+                 "values = false  # Messläufe ohne Wertezeilen",
                  ""]
         lines += slave_block(real["name"], real["host"], real["port"], real["unit_id"], real)
         for index in range(size - 1):

@@ -1,5 +1,5 @@
-// Konfiguration des Gateways aus einer TOML-Datei: OPC-UA-Port, Slaves und deren
-// Registerbelegung. Slaves und Belegungen lassen sich so ohne Änderung am Code
+// Konfiguration des Gateways aus einer TOML-Datei: OPC-UA-Server, Log-Ausgabe, Slaves und
+// deren Registerbelegung. Slaves und Belegungen lassen sich so ohne Änderung am Code
 // hinzufügen oder tauschen (L-K2), Abfragetakt je Slave einstellbar (Q-P2).
 #pragma once
 
@@ -28,9 +28,16 @@ struct SlaveConfig {
     std::vector<Channel> channels;
 };
 
+struct OpcUaConfig {
+    std::uint16_t port = 4840;
+    // Untergrenze für das Sendeintervall der Abonnements; begrenzt die Latenz nach unten (L-P1)
+    double minPublishingIntervalMs = 100.0;
+};
+
 struct GatewayConfig {
-    std::uint16_t opcUaPort = 4840;
+    OpcUaConfig opcua;
     std::vector<SlaveConfig> slaves;
+    bool logValues = true;  // jede gelesene Wertezeile ausgeben; für Messläufe abschaltbar
 };
 
 // Fehler in der Konfiguration; die Meldung nennt Datei, Zeile und Schlüssel

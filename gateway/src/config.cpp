@@ -231,12 +231,22 @@ GatewayConfig parseConfig(std::string_view text, std::string_view sourceName) {
     }
 
     const TableReader reader{root, "", sourceName};
-    reader.rejectUnknownKeys({"opcua", "slave"});
+    reader.rejectUnknownKeys({"opcua", "log", "slave"});
 
     GatewayConfig config;
     const TableReader opcua = reader.child(reader.table("opcua"), "opcua");
-    opcua.rejectUnknownKeys({"port"});
-    config.opcUaPort = static_cast<std::uint16_t>(opcua.integer("port", 1, 65535));
+    opcua.rejectUnknownKeys({"port", "min_publishing_interval_ms"});
+    config.opcua.port = static_cast<std::uint16_t>(opcua.integer("port", 1, 65535));
+    config.opcua.minPublishingIntervalMs = opcua.number("min_publishing_interval_ms");
+    if (!(config.opcua.minPublishingIntervalMs >= 1.0 &&
+          config.opcua.minPublishingIntervalMs <= 60'000.0)) {
+        opcua.fail(opcua.require("min_publishing_interval_ms"), "min_publishing_interval_ms",
+                   "must be between 1 and 60000");
+    }
+
+    const TableReader log = reader.child(reader.table("log"), "log");
+    log.rejectUnknownKeys({"values"});
+    config.logValues = log.boolean("values");
 
     const toml::array& slaves = reader.tables("slave");
     std::set<std::string> names;
