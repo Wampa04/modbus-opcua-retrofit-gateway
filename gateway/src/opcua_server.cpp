@@ -136,8 +136,8 @@ UA_Boolean denyDeleteReference(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
 
 }  // namespace
 
-OpcUaServer::OpcUaServer(ValueStore& store, SlaveConfig slave, std::uint16_t port)
-    : store_(store), slave_(std::move(slave)) {
+OpcUaServer::OpcUaServer(std::vector<ServedSlave> slaves, std::uint16_t port)
+    : slaves_(std::move(slaves)) {
     // Ohne Verschlüsselung, anonymer Zugang
     UA_ServerConfig config{};
     if (UA_ServerConfig_setMinimal(&config, port, nullptr) != UA_STATUSCODE_GOOD) {
@@ -153,7 +153,15 @@ OpcUaServer::OpcUaServer(ValueStore& store, SlaveConfig slave, std::uint16_t por
         throw std::runtime_error("UA_Server_newWithConfig failed");
     }
     namespaceIndex_ = UA_Server_addNamespace(server_, kNamespaceUri);
-    addSlaveNodes();
+    try {
+        for (const auto& slave : slaves_) {
+            addSlaveNodes(slave);
+        }
+    } catch (...) {
+        // Der Destruktor läuft bei einer Ausnahme im Konstruktor nicht
+        UA_Server_delete(server_);
+        throw;
+    }
     serving_ = true;
 }
 
@@ -163,10 +171,12 @@ UA_StatusCode OpcUaServer::run(volatile UA_Boolean& running) {
     return UA_Server_run(server_, &running);
 }
 
-void OpcUaServer::addSlaveNodes() {
+void OpcUaServer::addSlaveNodes(const ServedSlave& slave) {
+    const SlaveConfig& config = slave.config;
+
     // Objekt für den Slave unter Objects
     UA_ObjectAttributes objAttr = UA_ObjectAttributes_default;
-    const std::string& slaveName = slave_.name;
+    const std::string& slaveName = config.name;
     objAttr.displayName = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(slaveName.c_str()));
     objAttr.description = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"),
                                            const_cast<char*>("Brownfield machine (Modbus TCP slave)"));
@@ -176,17 +186,10 @@ void OpcUaServer::addSlaveNodes() {
                             UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE), objAttr, nullptr, nullptr),
           slaveName);
 
-    // Kontexte vorab anlegen, damit die Zeiger darauf gültig bleiben
-    contexts_.reserve(slave_.channels.size() + 1);
-    for (const auto& channel : slave_.channels) {
-        contexts_.push_back({&store_, &channel, &serving_});
-    }
-    contexts_.push_back({&store_, nullptr, &serving_});
-
     const UA_DataSource source{readValue, writeValue};
 
-    for (std::size_t i = 0; i < slave_.channels.size(); ++i) {
-        const Channel& channel = slave_.channels[i];
+    for (const Channel& channel : config.channels) {
+        NodeContext& context = contexts_.emplace_back(slave.store, &channel, &serving_);
         const std::string& name = channel.name;
         const std::string nodeName = slaveName + "." + name;
         // Einheit steht in der Beschreibung der Variable
@@ -205,7 +208,7 @@ void OpcUaServer::addSlaveNodes() {
         check(UA_Server_addDataSourceVariableNode(
             server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(nodeName.c_str())), slaveId,
             UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT), UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>(name.c_str())),
-            UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr, source, &contexts_[i], nullptr),
+            UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr, source, &context, nullptr),
               nodeName);
     }
 
@@ -219,11 +222,12 @@ void OpcUaServer::addSlaveNodes() {
     stateAttr.accessLevel = UA_ACCESSLEVELMASK_READ;
     stateAttr.userAccessLevel = UA_ACCESSLEVELMASK_READ;
     const std::string stateNodeName = slaveName + ".ConnectionState";
+    NodeContext& stateContext = contexts_.emplace_back(slave.store, nullptr, &serving_);
     check(UA_Server_addDataSourceVariableNode(
         server_, UA_NODEID_STRING(namespaceIndex_, const_cast<char*>(stateNodeName.c_str())),
         slaveId, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
         UA_QUALIFIEDNAME(namespaceIndex_, const_cast<char*>("ConnectionState")),
-        UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), stateAttr, source, &contexts_.back(), nullptr),
+        UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), stateAttr, source, &stateContext, nullptr),
           stateNodeName);
 }
 

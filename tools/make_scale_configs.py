@@ -1,0 +1,71 @@
+"""Erzeugt die Konfigurationen für die Skalierbarkeitsmessung (1, 5, 10 und 20 Slaves).
+
+Aufruf: python make_scale_configs.py [--sim-host 192.168.0.100] [--base-port 5020]
+
+Liest gateway/config/gateway.toml (realer Slave als erster [[slave]]) und schreibt
+gateway/config/scale_01.toml, scale_05.toml, scale_10.toml und scale_20.toml: jeweils
+der reale Slave plus simulierte Slaves (sim_slaves.py) mit derselben Registerbelegung
+und denselben Abfrageparametern. Die erzeugten Dateien nicht von Hand ändern, sondern
+gateway.toml anpassen und dieses Skript erneut ausführen. Braucht Python ab 3.11 (tomllib).
+"""
+import argparse
+import tomllib
+from pathlib import Path
+
+SIZES = (1, 5, 10, 20)
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "gateway" / "config"
+
+SLAVE_KEYS = ("poll_interval_ms", "response_timeout_ms", "failures_until_offline",
+              "first_register", "register_count")
+CHANNEL_KEYS = ("name", "unit", "offset", "type", "scale", "decimals", "no_value_marker")
+
+
+def toml_value(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return repr(value)
+
+
+def slave_block(name: str, host: str, port: int, unit_id: int, template: dict) -> list[str]:
+    lines = ["[[slave]]",
+             f"name = {toml_value(name)}",
+             f"host = {toml_value(host)}",
+             f"port = {port}",
+             f"unit_id = {unit_id}"]
+    lines += [f"{key} = {toml_value(template[key])}" for key in SLAVE_KEYS]
+    for channel in template["channel"]:
+        lines += ["", "  [[slave.channel]]"]
+        lines += [f"  {key} = {toml_value(channel[key])}" for key in CHANNEL_KEYS]
+    return lines + [""]
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate gateway configs for the scalability tests")
+    parser.add_argument("--sim-host", default="192.168.0.100", help="host running sim_slaves.py")
+    parser.add_argument("--base-port", type=int, default=5020, help="port of the first simulated slave")
+    args = parser.parse_args()
+
+    with open(CONFIG_DIR / "gateway.toml", "rb") as file:
+        base = tomllib.load(file)
+    real = base["slave"][0]
+
+    for size in SIZES:
+        lines = [f"# Skalierbarkeitsmessung mit {size} Slave(s): realer Slave plus {size - 1} simulierte",
+                 "# Erzeugt von tools/make_scale_configs.py aus gateway.toml, nicht von Hand ändern.",
+                 "# Simulierte Slaves: python tools/sim_slaves.py --count 19 auf dem Desktop-Rechner",
+                 "",
+                 "[opcua]",
+                 f"port = {base['opcua']['port']}",
+                 ""]
+        lines += slave_block(real["name"], real["host"], real["port"], real["unit_id"], real)
+        for index in range(size - 1):
+            lines += slave_block(f"Sim{index + 1:02d}", args.sim_host, args.base_port + index, 1, real)
+        path = CONFIG_DIR / f"scale_{size:02d}.toml"
+        path.write_text("\n".join(lines), encoding="utf-8")
+        print(f"wrote {path}")
+
+
+if __name__ == "__main__":
+    main()

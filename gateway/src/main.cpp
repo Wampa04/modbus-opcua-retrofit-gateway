@@ -1,7 +1,8 @@
-// Retrofit-Gateway: liest zyklisch die Input Register eines Modbus-Slaves und stellt
-// die umgerechneten Messgrößen über einen OPC-UA-Server bereit. Slave und Registerbelegung
-// stehen in einer TOML-Datei (config.hpp). Die Abfrage läuft in einem eigenen Thread,
-// damit eine Zeitüberschreitung den Server nicht aufhält.
+// Retrofit-Gateway: liest zyklisch die Input Register der Modbus-Slaves und stellt die
+// umgerechneten Messgrößen über einen OPC-UA-Server bereit. Slaves und Registerbelegung
+// stehen in einer TOML-Datei (config.hpp). Jeder Slave wird in einem eigenen Thread
+// abgefragt, damit ein ausgefallener Slave weder die übrigen noch den Server aufhält
+// (Q-K1, L-Z2).
 
 #include "config.hpp"
 #include "decoder.hpp"
@@ -17,6 +18,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <print>
 #include <span>
 #include <string>
@@ -25,7 +27,7 @@
 
 namespace {
 
-// Wird von Strg+C gesetzt; der Server prüft ihn in seiner Schleife, der Abfrage-Thread ebenso
+// Wird von Strg+C gesetzt; der Server prüft ihn in seiner Schleife, die Abfrage-Threads ebenso
 volatile UA_Boolean g_running = true;
 
 void handleSignal(int /*signal*/) { g_running = false; }
@@ -55,9 +57,22 @@ std::string formatValues(const gateway::SlaveConfig& slave, std::span<const std:
     return line;
 }
 
-// Fragt den Slave im festen Takt ab und legt jedes Ergebnis im ValueStore ab
-void pollLoop(const gateway::SlaveConfig& config, gateway::ModbusSlave& slave,
-              gateway::ValueStore& store) {
+// Alles, was zur Abfrage eines Slaves gehört
+struct SlaveRuntime {
+    explicit SlaveRuntime(const gateway::SlaveConfig& slaveConfig)
+        : config(slaveConfig),
+          modbus{slaveConfig.host, slaveConfig.port, slaveConfig.unitId,
+                 slaveConfig.responseTimeout, slaveConfig.failuresUntilOffline} {}
+
+    const gateway::SlaveConfig& config;
+    gateway::ValueStore store;
+    gateway::ModbusSlave modbus;
+};
+
+// Fragt einen Slave im festen Takt ab und legt jedes Ergebnis in seinem ValueStore ab
+void pollLoop(SlaveRuntime& runtime) {
+    const gateway::SlaveConfig& config = runtime.config;
+    gateway::ModbusSlave& slave = runtime.modbus;
     std::vector<std::uint16_t> regs(static_cast<std::size_t>(config.registerCount));
     auto nextPoll = std::chrono::steady_clock::now();
 
@@ -70,31 +85,33 @@ void pollLoop(const gateway::SlaveConfig& config, gateway::ModbusSlave& slave,
 
         switch (result) {
             case gateway::ReadResult::Ok:
-                store.storeGood(regs, UA_DateTime_now());
+                runtime.store.storeGood(regs, UA_DateTime_now());
                 if (failuresBefore > 0) {
-                    std::println("[{}] slave {} again after {} missed polls", timestamp(),
-                                 gateway::toString(slave.state()), failuresBefore);
+                    std::println("[{}] {}: slave {} again after {} missed polls", timestamp(),
+                                 config.name, gateway::toString(slave.state()), failuresBefore);
                 }
-                std::println("[{}] {}", timestamp(), formatValues(config, regs));
+                std::println("[{}] {}: {}", timestamp(), config.name, formatValues(config, regs));
                 break;
 
             case gateway::ReadResult::Exception:
-                store.storeQuality(gateway::SampleQuality::DeviceError);
-                std::println("[{}] warning: slave answered with {}", timestamp(), slave.lastError());
+                runtime.store.storeQuality(gateway::SampleQuality::DeviceError);
+                std::println("[{}] {}: warning: slave answered with {}", timestamp(), config.name,
+                             slave.lastError());
                 break;
 
             case gateway::ReadResult::ConnectionError:
-                store.storeQuality(slave.state() == gateway::SlaveState::Offline
-                                       ? gateway::SampleQuality::NoCommunication
-                                       : gateway::SampleQuality::LastUsable);
+                runtime.store.storeQuality(slave.state() == gateway::SlaveState::Offline
+                                               ? gateway::SampleQuality::NoCommunication
+                                               : gateway::SampleQuality::LastUsable);
                 if (stateBefore == gateway::SlaveState::Online) {
-                    std::println("[{}] warning: no response ({}/{}): {}", timestamp(),
-                                 slave.consecutiveFailures(), config.failuresUntilOffline,
-                                 slave.lastError());
+                    std::println("[{}] {}: warning: no response ({}/{}): {}", timestamp(),
+                                 config.name, slave.consecutiveFailures(),
+                                 config.failuresUntilOffline, slave.lastError());
                 }
                 if (stateBefore == gateway::SlaveState::Online &&
                     slave.state() == gateway::SlaveState::Offline) {
-                    std::println("[{}] slave offline, reconnecting every poll", timestamp());
+                    std::println("[{}] {}: slave offline, reconnecting every poll", timestamp(),
+                                 config.name);
                 }
                 break;
         }
@@ -127,31 +144,37 @@ int main(int argc, char* argv[]) {
 
     try {
         const gateway::GatewayConfig config = gateway::loadConfig(configPath);
-        if (config.slaves.size() != 1) {
-            throw gateway::ConfigError(std::format(
-                "{}: {} [[slave]] blocks configured, this gateway polls exactly one",
-                configPath.string(), config.slaves.size()));
+        std::println("[{}] config {} with {} slave(s)", timestamp(), configPath.string(),
+                     config.slaves.size());
+
+        // unique_ptr, weil die Threads und der Server Zeiger auf die Einträge halten
+        std::vector<std::unique_ptr<SlaveRuntime>> runtimes;
+        std::vector<gateway::ServedSlave> served;
+        for (const auto& slaveConfig : config.slaves) {
+            auto& runtime = runtimes.emplace_back(std::make_unique<SlaveRuntime>(slaveConfig));
+            served.push_back({slaveConfig, &runtime->store});
+            std::println("[{}] {}: polling {}:{} (unit {}, input registers {} to {}) every {} ms, "
+                         "timeout {} ms",
+                         timestamp(), slaveConfig.name, slaveConfig.host, slaveConfig.port,
+                         slaveConfig.unitId, slaveConfig.firstRegister,
+                         slaveConfig.firstRegister + slaveConfig.registerCount - 1,
+                         slaveConfig.pollInterval.count(), slaveConfig.responseTimeout.count());
         }
-        const gateway::SlaveConfig& slaveConfig = config.slaves.front();
 
-        gateway::ValueStore store;
-        gateway::ModbusSlave slave{slaveConfig.host, slaveConfig.port, slaveConfig.unitId,
-                                   slaveConfig.responseTimeout, slaveConfig.failuresUntilOffline};
-        gateway::OpcUaServer server{store, slaveConfig, config.opcUaPort};
-
-        std::println("[{}] config {}", timestamp(), configPath.string());
-        std::println("[{}] polling {} at {}:{} (unit {}, input registers {} to {}) every {} ms, "
-                     "timeout {} ms",
-                     timestamp(), slaveConfig.name, slaveConfig.host, slaveConfig.port,
-                     slaveConfig.unitId, slaveConfig.firstRegister,
-                     slaveConfig.firstRegister + slaveConfig.registerCount - 1,
-                     slaveConfig.pollInterval.count(), slaveConfig.responseTimeout.count());
+        gateway::OpcUaServer server{std::move(served), config.opcUaPort};
         std::println("[{}] OPC UA server on port {}", timestamp(), config.opcUaPort);
 
-        std::thread poller{pollLoop, std::cref(slaveConfig), std::ref(slave), std::ref(store)};
+        std::vector<std::thread> pollers;
+        pollers.reserve(runtimes.size());
+        for (auto& runtime : runtimes) {
+            pollers.emplace_back(pollLoop, std::ref(*runtime));
+        }
+
         const UA_StatusCode status = server.run(g_running);
         g_running = false;
-        poller.join();
+        for (auto& poller : pollers) {
+            poller.join();
+        }
 
         std::println("[{}] stopped", timestamp());
         return status == UA_STATUSCODE_GOOD ? 0 : 1;

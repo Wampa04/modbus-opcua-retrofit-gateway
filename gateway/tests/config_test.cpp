@@ -1,11 +1,14 @@
-// Prüft das Einlesen der Konfiguration: die mitgelieferte Datei config/gateway.toml
-// und typische Fehler, die mit Zeile und Schlüssel gemeldet werden müssen.
+// Prüft das Einlesen der Konfiguration: die mitgelieferten Dateien in config/
+// (gateway.toml und die Messkonfigurationen scale_*.toml) und typische Fehler,
+// die mit Zeile und Schlüssel gemeldet werden müssen.
 // Ohne Test-Framework: jeder Fehlschlag wird ausgegeben, der Exit-Code zählt.
 
 #include "config.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <print>
 #include <string>
@@ -103,6 +106,43 @@ void testShippedConfig() {
           "shipped: runtime channel");
 }
 
+// Messkonfigurationen: realer Slave zuerst, dann Sim01, Sim02, ... auf aufsteigenden Ports
+void testScaleConfigs() {
+    const std::filesystem::path dir = std::filesystem::path{GATEWAY_DEFAULT_CONFIG}.parent_path();
+    const auto shipped = gateway::loadConfig(GATEWAY_DEFAULT_CONFIG);
+    for (const std::size_t size : std::array<std::size_t, 4>{1, 5, 10, 20}) {
+        const auto path = dir / std::format("scale_{:02d}.toml", size);
+        const std::string label = path.filename().string();
+        try {
+            const auto config = gateway::loadConfig(path);
+            check(config.slaves.size() == size, std::format("{}: {} slaves", label, size));
+            if (config.slaves.size() != size) {
+                continue;
+            }
+            check(config.slaves.front().name == "ModbusSlave", label + ": real slave first");
+            for (std::size_t i = 1; i < size; ++i) {
+                const auto& s = config.slaves[i];
+                check(s.name == std::format("Sim{:02d}", i) && s.host == "192.168.0.100" &&
+                          s.port == static_cast<int>(5019 + i),
+                      std::format("{}: slave {} name and address", label, i));
+                check(s.channels.size() == shipped.slaves.front().channels.size() &&
+                          s.pollInterval == shipped.slaves.front().pollInterval,
+                      std::format("{}: slave {} same register map and interval", label, i));
+            }
+        } catch (const std::exception& e) {
+            ++g_failures;
+            std::println(stderr, "FAIL {}: {}", label, e.what());
+        }
+    }
+}
+
+// Zweiter Slave für den gültigen Kern, Name als Platzhalter
+std::string secondSlave(std::string_view name) {
+    std::string text{kValid.substr(kValid.find("[[slave]]"))};
+    text.replace(text.find("\"S1\""), 4, std::format("\"{}\"", name));
+    return text;
+}
+
 }  // namespace
 
 int main() {
@@ -112,6 +152,25 @@ int main() {
         ++g_failures;
         std::println(stderr, "FAIL shipped config: {}", e.what());
     }
+
+    try {
+        testScaleConfigs();
+    } catch (const std::exception& e) {
+        ++g_failures;
+        std::println(stderr, "FAIL scale configs: {}", e.what());
+    }
+
+    // Zwei Slaves in einer Datei
+    try {
+        const auto config =
+            gateway::parseConfig(std::string{kValid} + secondSlave("S2"), "test.toml");
+        check(config.slaves.size() == 2 && config.slaves[1].name == "S2", "two slaves");
+    } catch (const std::exception& e) {
+        ++g_failures;
+        std::println(stderr, "FAIL two slaves: {}", e.what());
+    }
+    expectError("duplicate slave", std::string{kValid} + secondSlave("S1"),
+                "slave[1].name: 'S1' is used twice");
 
     // Der gültige Kern selbst
     try {
