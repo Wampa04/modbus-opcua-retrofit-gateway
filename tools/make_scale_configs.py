@@ -2,13 +2,16 @@
 
 Aufruf: python make_scale_configs.py [--sim-host 192.168.0.100] [--base-port 5020]
                                      [--poll-interval-ms 100] [--response-timeout-ms 50]
+                                     [--allow-unencrypted]
 
 Liest gateway/config/gateway.toml (realer Slave als erster [[slave]]) und schreibt
 gateway/config/scale_01.toml, scale_05.toml, scale_10.toml und scale_20.toml: jeweils
 der reale Slave plus simulierte Slaves (sim_slaves.py) mit derselben Registerbelegung
 und denselben Abfrageparametern. Abfragetakt und Zeitüberschreitung gelten für die
 Messreihen (100 ms und 50 ms, festgelegt am 28. November 2026) und ersetzen die Werte aus
-gateway.toml. Die erzeugten Dateien nicht von Hand ändern, sondern gateway.toml anpassen und
+gateway.toml. Die Absicherung ([opcua.security]) wird übernommen; mit --allow-unencrypted
+bekommt der Server zusätzlich den Endpunkt ohne Sicherheit für die Messung des Overheads der
+Verschlüsselung (L-S4). Die erzeugten Dateien nicht von Hand ändern, sondern gateway.toml anpassen und
 dieses Skript erneut ausführen. Braucht Python ab 3.11 (tomllib).
 """
 import argparse
@@ -18,6 +21,7 @@ from pathlib import Path
 SIZES = (1, 5, 10, 20)
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "gateway" / "config"
 
+SECURITY_KEYS = ("certificate", "private_key", "trusted_clients", "users")
 SLAVE_KEYS = ("poll_interval_ms", "response_timeout_ms", "failures_until_offline",
               "first_register", "register_count")
 CHANNEL_KEYS = ("name", "unit", "offset", "type", "scale", "decimals", "no_value_marker")
@@ -50,6 +54,8 @@ def main():
     parser.add_argument("--base-port", type=int, default=5020, help="port of the first simulated slave")
     parser.add_argument("--poll-interval-ms", type=int, default=100, help="poll interval for the measurements")
     parser.add_argument("--response-timeout-ms", type=int, default=50, help="response timeout for the measurements")
+    parser.add_argument("--allow-unencrypted", action="store_true",
+                        help="add the endpoint without security (measurement of the encryption overhead)")
     args = parser.parse_args()
 
     with open(CONFIG_DIR / "gateway.toml", "rb") as file:
@@ -67,6 +73,10 @@ def main():
                  "[opcua]",
                  f"port = {base['opcua']['port']}",
                  f"min_publishing_interval_ms = {toml_value(base['opcua']['min_publishing_interval_ms'])}",
+                 "",
+                 "[opcua.security]",
+                 *[f"{key} = {toml_value(base['opcua']['security'][key])}" for key in SECURITY_KEYS],
+                 f"allow_unencrypted = {toml_value(args.allow_unencrypted)}",
                  "",
                  "[log]",
                  "values = false  # Messläufe ohne Wertezeilen",

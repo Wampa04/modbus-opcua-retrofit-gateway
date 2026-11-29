@@ -4,6 +4,8 @@
 // Variablen (Q-F1, Q-F2, Q-Z4, L-F2). Weil jeder neue Wert geschrieben wird, bekommt ein Client
 // mit Abtastintervall 0 jede Änderung ohne zyklisches Abtasten; es bleibt nur das Sendeintervall
 // des Abonnements, dessen Untergrenze die Konfiguration festlegt.
+// Zugang nur verschlüsselt, mit Benutzername und Passwort und nur lesend; Clients brauchen ein
+// Zertifikat im Ordner der zugelassenen Clients (SecurityConfig).
 #pragma once
 
 #include "config.hpp"

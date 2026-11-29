@@ -10,6 +10,20 @@ port = 4840                    # Standardport für OPC UA
 # diesem Takt; es begrenzt die Latenz nach unten (L-P1). Messreihen mit 5 ms.
 min_publishing_interval_ms = 5
 
+# Absicherung (festgelegt am 29. November 2026). Die Dateien liegen außerhalb des Repositorys und
+# werden mit tools/make_server_cert.sh angelegt. "~/" steht für das Home-Verzeichnis, ein
+# relativer Pfad beginnt beim Ordner dieser Datei.
+[opcua.security]
+certificate = "~/gateway-pki/own/server_cert.der"
+private_key = "~/gateway-pki/own/server_key.der"      # nur für den Besitzer lesbar (chmod 600)
+# Zertifikate der zugelassenen Clients (DER oder PEM), etwa UaExpert und der Messclient. Der Ordner
+# wird bei jeder Verbindung neu gelesen; jede Datei darin muss ein Zertifikat sein.
+trusted_clients = "~/gateway-pki/trusted"
+users = "~/gateway-pki/users.toml"                     # [[user]] mit name und password, chmod 600
+# true: zusätzlicher Endpunkt ohne Signatur und Verschlüsselung, nur für die Messung des
+# Overheads der Verschlüsselung (L-S4)
+allow_unencrypted = false
+
 [log]
 values = true                  # jede gelesene Wertezeile ausgeben; für Messläufe false
 

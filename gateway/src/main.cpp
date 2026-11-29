@@ -174,6 +174,14 @@ int main(int argc, char* argv[]) {
         gateway::OpcUaServer server{config.slaves, config.opcua};
         std::println("[{}] OPC UA server on port {}, minimum publishing interval {} ms", timestamp(),
                      config.opcua.port, config.opcua.minPublishingIntervalMs);
+        std::println("[{}] OPC UA endpoints: Aes256_Sha256_RsaPss, Aes128_Sha256_RsaOaep, "
+                     "Basic256Sha256 (SignAndEncrypt), user name and password, read-only",
+                     timestamp());
+        if (config.opcua.security.allowUnencrypted) {
+            std::println("[{}] warning: endpoint without security enabled "
+                         "(opcua.security.allow_unencrypted), for measurements only",
+                         timestamp());
+        }
         if (!config.logValues) {
             std::println("[{}] value lines off (log.values = false)", timestamp());
         }

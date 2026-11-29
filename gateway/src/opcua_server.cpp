@@ -1,16 +1,34 @@
 #include "opcua_server.hpp"
 
+#include <open62541/plugin/accesscontrol_default.h>
+#include <open62541/plugin/pki_default.h>
 #include <open62541/server_config_default.h>
 
+#include <algorithm>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace gateway {
 
 namespace {
 
 constexpr const char* kNamespaceUri = "urn:ba-retrofit-gateway";
+// Muss mit der URI im Serverzertifikat übereinstimmen (tools/make_server_cert.sh)
+constexpr const char* kApplicationUri = "urn:ba-retrofit-gateway:server";
+
+// Sicherheitsrichtlinien, jeweils nur mit SignAndEncrypt (festgelegt am 29. November 2026)
+const UA_String kPolicyAes256Sha256RsaPss =
+    UA_STRING_STATIC("http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss");
+const UA_String kPolicyAes128Sha256RsaOaep =
+    UA_STRING_STATIC("http://opcfoundation.org/UA/SecurityPolicy#Aes128_Sha256_RsaOaep");
+const UA_String kPolicyBasic256Sha256 =
+    UA_STRING_STATIC("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256");
 
 // Statuscode je Messgröße: zuerst der Zustand der Verbindung, dann der Wert selbst
 UA_StatusCode statusFor(const Sample& sample, bool hasValue) {
@@ -83,6 +101,178 @@ UA_Boolean denyDeleteReference(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
     return false;
 }
 
+// Angemeldete Benutzer haben nur Leserecht: keine Attribute schreiben, keine Werte schreiben,
+// keine Methoden aufrufen (Q-S1, L-S2). Das Gateway selbst schreibt über die Admin-Sitzung,
+// für die open62541 diese Prüfungen nicht anwendet.
+UA_UInt32 readOnlyRightsMask(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                             const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                             const UA_NodeId* /*nodeId*/, void* /*nodeContext*/) {
+    return 0;
+}
+
+UA_Byte readOnlyAccessLevel(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                            const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                            const UA_NodeId* /*nodeId*/, void* /*nodeContext*/) {
+    return UA_ACCESSLEVELMASK_READ;
+}
+
+UA_Boolean denyExecute(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                       const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                       const UA_NodeId* /*methodId*/, void* /*methodContext*/) {
+    return false;
+}
+
+UA_Boolean denyExecuteOnObject(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
+                               const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
+                               const UA_NodeId* /*methodId*/, void* /*methodContext*/,
+                               const UA_NodeId* /*objectId*/, void* /*objectContext*/) {
+    return false;
+}
+
+// Anmeldung der Standard-Zugriffskontrolle; ein Gateway-Prozess hat genau einen Server
+decltype(UA_AccessControl::activateSession) g_defaultActivateSession = nullptr;
+
+// Anmeldung nur mit Benutzername und Passwort. Die Standard-Zugriffskontrolle nimmt sonst auch
+// ein Benutzerzertifikat an, sobald eine Zertifikatsprüfung eingerichtet ist.
+UA_StatusCode activatePasswordSession(UA_Server* server, UA_AccessControl* ac,
+                                      const UA_EndpointDescription* endpoint,
+                                      const UA_ByteString* remoteCertificate,
+                                      const UA_NodeId* sessionId,
+                                      const UA_ExtensionObject* token, void** sessionContext) {
+    if (token == nullptr || token->encoding < UA_EXTENSIONOBJECT_DECODED ||
+        token->content.decoded.type != &UA_TYPES[UA_TYPES_USERNAMEIDENTITYTOKEN]) {
+        return UA_STATUSCODE_BADIDENTITYTOKENINVALID;
+    }
+    return g_defaultActivateSession(server, ac, endpoint, remoteCertificate, sessionId, token,
+                                    sessionContext);
+}
+
+std::vector<UA_Byte> readBinaryFile(const std::filesystem::path& path, std::string_view what) {
+    std::ifstream file{path, std::ios::binary};
+    if (!file) {
+        throw std::runtime_error(std::format("{}: cannot read {}", path.string(), what));
+    }
+    std::vector<UA_Byte> data{std::istreambuf_iterator<char>{file}, {}};
+    if (data.empty()) {
+        throw std::runtime_error(std::format("{}: {} is empty", path.string(), what));
+    }
+    return data;
+}
+
+// Zeigt auf die Daten, ohne sie zu kopieren; open62541 kopiert beim Einrichten selbst
+UA_ByteString byteStringOf(std::vector<UA_Byte>& data) {
+    return UA_ByteString{data.size(), data.data()};
+}
+
+void require(UA_StatusCode status, std::string_view what) {
+    if (status != UA_STATUSCODE_GOOD) {
+        throw std::runtime_error(std::format("{} failed: {}", what, UA_StatusCode_name(status)));
+    }
+}
+
+// Zertifikatsprüfung über den Ordner der zugelassenen Clients. open62541 liest den Ordner bei
+// jeder Prüfung neu ein, ein neues Client-Zertifikat gilt also ohne Neustart.
+void useTrustedClients(UA_CertificateVerification& verification,
+                       const std::filesystem::path& folder) {
+    const std::string path = folder.string();
+#ifdef UA_ENABLE_CERT_REJECTED_DIR
+    const UA_StatusCode status =
+        UA_CertificateVerification_CertFolders(&verification, path.c_str(), "", "", "");
+#else
+    const UA_StatusCode status =
+        UA_CertificateVerification_CertFolders(&verification, path.c_str(), "", "");
+#endif
+    if (status != UA_STATUSCODE_GOOD) {
+        throw std::runtime_error(std::format(
+            "{}: cannot load the trusted client certificates (every file there must be a "
+            "certificate): {}",
+            path, UA_StatusCode_name(status)));
+    }
+}
+
+// Sicherheitsrichtlinien, Zertifikatsprüfung, Benutzer und Endpunkte (Q-S3, L-S3, L-S4)
+void configureSecurity(UA_ServerConfig& config, const SecurityConfig& security) {
+    if (!std::filesystem::is_directory(security.trustedClients)) {
+        throw std::runtime_error(
+            std::format("{}: folder for trusted client certificates not found",
+                        security.trustedClients.string()));
+    }
+    requireOwnerOnly(security.privateKey, "private key");
+    std::vector<UA_Byte> certificateData = readBinaryFile(security.certificate, "certificate");
+    std::vector<UA_Byte> keyData = readBinaryFile(security.privateKey, "private key");
+    const UA_ByteString certificate = byteStringOf(certificateData);
+    const UA_ByteString key = byteStringOf(keyData);
+    const std::vector<UserLogin> users = loadUsers(security.users);
+
+    UA_String_clear(&config.applicationDescription.applicationUri);
+    config.applicationDescription.applicationUri = UA_String_fromChars(kApplicationUri);
+
+    config.secureChannelPKI.logging = config.logging;
+    config.sessionPKI.logging = config.logging;
+    useTrustedClients(config.secureChannelPKI, security.trustedClients);
+    useTrustedClients(config.sessionPKI, security.trustedClients);
+
+    // None bleibt als Richtlinie vorhanden, weil Clients darüber die Endpunkte abfragen
+    require(UA_ServerConfig_addSecurityPolicyNone(&config, &certificate), "SecurityPolicy None");
+    require(UA_ServerConfig_addSecurityPolicyAes256Sha256RsaPss(&config, &certificate, &key),
+            "SecurityPolicy Aes256_Sha256_RsaPss");
+    require(UA_ServerConfig_addSecurityPolicyAes128Sha256RsaOaep(&config, &certificate, &key),
+            "SecurityPolicy Aes128_Sha256_RsaOaep");
+    require(UA_ServerConfig_addSecurityPolicyBasic256Sha256(&config, &certificate, &key),
+            "SecurityPolicy Basic256Sha256");
+
+    // Kein anonymer Zugang. Das Passwort wird auch über einen unverschlüsselten Kanal nur
+    // verschlüsselt übertragen; open62541 nimmt dafür Basic256Sha256.
+    std::vector<UA_UsernamePasswordLogin> logins;
+    for (const auto& user : users) {
+        logins.push_back({UA_STRING(const_cast<char*>(user.name.c_str())),
+                          UA_STRING(const_cast<char*>(user.password.c_str()))});
+    }
+    require(UA_AccessControl_default(&config, false, &kPolicyBasic256Sha256, logins.size(),
+                                     logins.data()),
+            "access control");
+
+    // Nur Benutzername und Passwort anbieten, keine Anmeldung mit Benutzerzertifikat
+    UA_AccessControl& ac = config.accessControl;
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < ac.userTokenPoliciesSize; ++i) {
+        if (ac.userTokenPolicies[i].tokenType == UA_USERTOKENTYPE_USERNAME) {
+            std::swap(ac.userTokenPolicies[kept], ac.userTokenPolicies[i]);
+            ++kept;
+        }
+    }
+    require(UA_Array_resize(reinterpret_cast<void**>(&ac.userTokenPolicies),
+                            &ac.userTokenPoliciesSize, kept,
+                            &UA_TYPES[UA_TYPES_USERTOKENPOLICY]),
+            "removing user token policies");
+
+    g_defaultActivateSession = ac.activateSession;
+    ac.activateSession = activatePasswordSession;
+    ac.getUserRightsMask = readOnlyRightsMask;
+    ac.getUserAccessLevel = readOnlyAccessLevel;
+    ac.getUserExecutable = denyExecute;
+    ac.getUserExecutableOnObject = denyExecuteOnObject;
+    ac.allowAddNode = denyAddNode;
+    ac.allowAddReference = denyAddReference;
+    ac.allowDeleteNode = denyDeleteNode;
+    ac.allowDeleteReference = denyDeleteReference;
+
+    for (const UA_String* policy :
+         {&kPolicyAes256Sha256RsaPss, &kPolicyAes128Sha256RsaOaep, &kPolicyBasic256Sha256}) {
+        require(UA_ServerConfig_addEndpoint(&config, *policy,
+                                            UA_MESSAGESECURITYMODE_SIGNANDENCRYPT),
+                "adding endpoint");
+    }
+    if (security.allowUnencrypted) {
+        require(UA_ServerConfig_addEndpoint(&config, UA_SECURITY_POLICY_NONE_URI,
+                                            UA_MESSAGESECURITYMODE_NONE),
+                "adding endpoint without security");
+    } else {
+        // Über None nur die Endpunkte abfragen, keine Sitzung
+        config.securityPolicyNoneDiscoveryOnly = true;
+    }
+}
+
 }  // namespace
 
 OpcUaServer::OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& opcua) {
@@ -95,16 +285,14 @@ OpcUaServer::OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& opc
         slaves_.push_back(std::move(nodes));
     }
 
-    // Ohne Verschlüsselung, anonymer Zugang
     UA_ServerConfig config{};
-    if (UA_ServerConfig_setMinimal(&config, opcua.port, nullptr) != UA_STATUSCODE_GOOD) {
+    try {
+        require(UA_ServerConfig_setBasics_withPort(&config, opcua.port), "server configuration");
+        configureSecurity(config, opcua.security);
+    } catch (...) {
         UA_ServerConfig_clean(&config);
-        throw std::runtime_error("UA_ServerConfig_setMinimal failed");
+        throw;
     }
-    config.accessControl.allowAddNode = denyAddNode;
-    config.accessControl.allowAddReference = denyAddReference;
-    config.accessControl.allowDeleteNode = denyDeleteNode;
-    config.accessControl.allowDeleteReference = denyDeleteReference;
 
     // Untergrenze für Sende- und Abtastintervall der Abonnements; das Sendeintervall begrenzt
     // die Latenz nach unten, weil Meldungen nur in diesem Takt verschickt werden (L-P1)

@@ -6,6 +6,13 @@
 port = 4840
 min_publishing_interval_ms = 5
 
+[opcua.security]
+certificate = "~/gateway-pki/own/server_cert.der"
+private_key = "~/gateway-pki/own/server_key.der"
+trusted_clients = "~/gateway-pki/trusted"
+users = "~/gateway-pki/users.toml"
+allow_unencrypted = false
+
 [log]
 values = false  # Messläufe ohne Wertezeilen
 

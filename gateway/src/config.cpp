@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <initializer_list>
@@ -219,23 +220,69 @@ SlaveConfig parseSlave(const TableReader& reader) {
     return slave;
 }
 
-}  // namespace
+// Pfad aus der Datei: "~/" am Anfang steht für das Home-Verzeichnis, ein relativer Pfad
+// beginnt beim Ordner der Konfigurationsdatei
+std::filesystem::path resolvePath(const TableReader& reader, std::string_view key,
+                                  const std::filesystem::path& baseDir) {
+    const std::string value = reader.string(key);
+    if (value.empty()) {
+        reader.fail(reader.require(key), key, "must not be empty");
+    }
+    if (value.starts_with("~/")) {
+        const char* home = std::getenv("HOME");
+        if (home == nullptr || *home == '\0') {
+            reader.fail(reader.require(key), key, "starts with ~/ but HOME is not set");
+        }
+        return std::filesystem::path{home} / value.substr(2);
+    }
+    const std::filesystem::path path{value};
+    return path.is_absolute() ? path : baseDir / path;
+}
 
-GatewayConfig parseConfig(std::string_view text, std::string_view sourceName) {
-    toml::table root;
+SecurityConfig parseSecurity(const TableReader& reader, const std::filesystem::path& baseDir) {
+    reader.rejectUnknownKeys(
+        {"certificate", "private_key", "trusted_clients", "users", "allow_unencrypted"});
+
+    SecurityConfig security;
+    security.certificate = resolvePath(reader, "certificate", baseDir);
+    security.privateKey = resolvePath(reader, "private_key", baseDir);
+    security.trustedClients = resolvePath(reader, "trusted_clients", baseDir);
+    security.users = resolvePath(reader, "users", baseDir);
+    security.allowUnencrypted = reader.boolean("allow_unencrypted");
+    return security;
+}
+
+toml::table parseToml(std::string_view text, std::string_view sourceName) {
     try {
-        root = toml::parse(text, sourceName);
+        return toml::parse(text, sourceName);
     } catch (const toml::parse_error& e) {
         throw ConfigError(
             std::format("{}:{}: {}", sourceName, e.source().begin.line, e.description()));
     }
+}
+
+std::string readFile(const std::filesystem::path& path) {
+    std::ifstream file{path, std::ios::binary};
+    if (!file) {
+        throw ConfigError(std::format("{}: cannot open file", path.string()));
+    }
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+}  // namespace
+
+GatewayConfig parseConfig(std::string_view text, std::string_view sourceName,
+                          const std::filesystem::path& baseDir) {
+    const toml::table root = parseToml(text, sourceName);
 
     const TableReader reader{root, "", sourceName};
     reader.rejectUnknownKeys({"opcua", "log", "slave"});
 
     GatewayConfig config;
     const TableReader opcua = reader.child(reader.table("opcua"), "opcua");
-    opcua.rejectUnknownKeys({"port", "min_publishing_interval_ms"});
+    opcua.rejectUnknownKeys({"port", "min_publishing_interval_ms", "security"});
     config.opcua.port = static_cast<std::uint16_t>(opcua.integer("port", 1, 65535));
     config.opcua.minPublishingIntervalMs = opcua.number("min_publishing_interval_ms");
     if (!(config.opcua.minPublishingIntervalMs >= 1.0 &&
@@ -243,6 +290,8 @@ GatewayConfig parseConfig(std::string_view text, std::string_view sourceName) {
         opcua.fail(opcua.require("min_publishing_interval_ms"), "min_publishing_interval_ms",
                    "must be between 1 and 60000");
     }
+    config.opcua.security =
+        parseSecurity(opcua.child(opcua.table("security"), "security"), baseDir);
 
     const TableReader log = reader.child(reader.table("log"), "log");
     log.rejectUnknownKeys({"values"});
@@ -264,13 +313,51 @@ GatewayConfig parseConfig(std::string_view text, std::string_view sourceName) {
 }
 
 GatewayConfig loadConfig(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    if (!file) {
-        throw ConfigError(std::format("{}: cannot open file", path.string()));
+    return parseConfig(readFile(path), path.string(), path.parent_path());
+}
+
+void requireOwnerOnly(const std::filesystem::path& path, std::string_view what) {
+    std::error_code error;
+    const std::filesystem::file_status status = std::filesystem::status(path, error);
+    if (error || !std::filesystem::is_regular_file(status)) {
+        throw ConfigError(std::format("{}: {} not found", path.string(), what));
     }
-    std::ostringstream text;
-    text << file.rdbuf();
-    return parseConfig(text.str(), path.string());
+    using std::filesystem::perms;
+    if ((status.permissions() & (perms::group_all | perms::others_all)) != perms::none) {
+        throw ConfigError(std::format(
+            "{}: {} must be accessible by its owner only (chmod 600)", path.string(), what));
+    }
+}
+
+std::vector<UserLogin> loadUsers(const std::filesystem::path& path) {
+    requireOwnerOnly(path, "users file");
+    const std::string source = path.string();
+    const toml::table root = parseToml(readFile(path), source);
+
+    const TableReader reader{root, "", source};
+    reader.rejectUnknownKeys({"user"});
+    const toml::array& users = reader.tables("user");
+
+    std::vector<UserLogin> logins;
+    std::set<std::string> names;
+    for (std::size_t i = 0; i < users.size(); ++i) {
+        const TableReader userReader =
+            reader.child(*users.get(i)->as_table(), std::format("user[{}]", i));
+        userReader.rejectUnknownKeys({"name", "password"});
+        UserLogin login{userReader.string("name"), userReader.string("password")};
+        if (login.name.empty()) {
+            userReader.fail(userReader.require("name"), "name", "must not be empty");
+        }
+        if (login.password.empty()) {
+            userReader.fail(userReader.require("password"), "password", "must not be empty");
+        }
+        if (!names.insert(login.name).second) {
+            userReader.fail(userReader.require("name"), "name",
+                            std::format("'{}' is used twice", login.name));
+        }
+        logins.push_back(std::move(login));
+    }
+    return logins;
 }
 
 }  // namespace gateway
