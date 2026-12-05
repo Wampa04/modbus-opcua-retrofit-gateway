@@ -44,6 +44,9 @@ struct OpcUaConfig {
     std::uint16_t port = 4840;
     // Untergrenze für das Sendeintervall der Abonnements; begrenzt die Latenz nach unten (L-P1)
     double minPublishingIntervalMs = 100.0;
+    // Obergrenze für die Warteschlange je überwachter Variable; bestimmt, wie lange das Gateway
+    // Meldungen für einen nicht abholenden Client puffert (L-Z5)
+    std::uint32_t maxQueueSize = 100;
     SecurityConfig security;
 };
 

@@ -31,6 +31,7 @@ constexpr std::string_view kValid = R"(
 [opcua]
 port = 4840
 min_publishing_interval_ms = 5
+max_queue_size = 600
 
 [log]
 values = false
@@ -91,8 +92,9 @@ void expectError(std::string_view what, const std::string& text, std::string_vie
 
 void testShippedConfig() {
     const auto config = gateway::loadConfig(GATEWAY_DEFAULT_CONFIG);
-    check(config.opcua.port == 4840 && config.opcua.minPublishingIntervalMs == 5.0,
-          "shipped: opcua port and minimum publishing interval");
+    check(config.opcua.port == 4840 && config.opcua.minPublishingIntervalMs == 5.0 &&
+              config.opcua.maxQueueSize == 600,
+          "shipped: opcua port, minimum publishing interval and maximum queue size");
     const std::filesystem::path pki = std::filesystem::path{std::getenv("HOME")} / "gateway-pki";
     const auto& sec = config.opcua.security;
     check(sec.certificate == pki / "own/server_cert.der" && sec.privateKey == pki / "own/server_key.der" &&
@@ -141,6 +143,8 @@ void testScaleConfigs() {
             }
             check(config.slaves.front().name == "ModbusSlave", label + ": real slave first");
             check(!config.logValues, label + ": value lines off");
+            check(config.opcua.maxQueueSize == shipped.opcua.maxQueueSize,
+                  label + ": same maximum queue size as gateway.toml");
             const auto& sec = config.opcua.security;
             const auto& shippedSec = shipped.opcua.security;
             check(sec.certificate == shippedSec.certificate && sec.privateKey == shippedSec.privateKey &&
@@ -323,10 +327,12 @@ int main() {
     expectError("publishing interval too small",
                 replaced("min_publishing_interval_ms = 5", "min_publishing_interval_ms = 0.5"),
                 "opcua.min_publishing_interval_ms: must be between 1 and 60000");
+    expectError("queue size", replaced("max_queue_size = 600", "max_queue_size = 0"),
+                "opcua.max_queue_size: must be between 1 and 100000");
     expectError("missing log table", replaced("[log]\nvalues = false\n", ""), "log: missing");
     expectError("log not bool", replaced("values = false", "values = 0"),
                 "log.values: must be true or false");
-    expectError("missing key", replaced("unit_id = 1\n", ""), "test.toml:9: slave[0].unit_id: missing");
+    expectError("missing key", replaced("unit_id = 1\n", ""), "test.toml:10: slave[0].unit_id: missing");
     expectError("unknown key", replaced("poll_interval_ms", "poll_intervall_ms"),
                 "slave[0].poll_intervall_ms: unknown key");
     expectError("wrong type", replaced("port = 502", "port = \"502\""),

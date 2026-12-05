@@ -93,7 +93,8 @@ async def run(args):
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = PUBLISHING_INTERVAL_MS
         params.RequestedMaxKeepAliveCount = 1000
-        params.RequestedLifetimeCount = 10000
+        # Lebensdauer ohne Publish-Anfragen: 15.000 x 5 ms = 75 s, länger als die 60 s aus L-Z5
+        params.RequestedLifetimeCount = 15000
         params.MaxNotificationsPerPublish = 0
         params.PublishingEnabled = True
         params.Priority = 0
@@ -106,7 +107,8 @@ async def run(args):
             # asyncua ordnet die Meldungen über den ClientHandle zu, er muss je Variable eindeutig sein
             mp.ClientHandle = handle
             mp.SamplingInterval = 0
-            mp.QueueSize = 10
+            # 60 s bei 100 ms Abfragetakt (L-Z5); das Gateway erlaubt bis max_queue_size
+            mp.QueueSize = 600
             mp.DiscardOldest = True
             trigger = ua.DataChangeFilter()
             trigger.Trigger = ua.DataChangeTrigger.StatusValueTimestamp

@@ -9,6 +9,10 @@ port = 4840                    # Standardport für OPC UA
 # Untergrenze für das Sendeintervall der Abonnements in ms. OPC UA verschickt Meldungen nur in
 # diesem Takt; es begrenzt die Latenz nach unten (L-P1). Messreihen mit 5 ms.
 min_publishing_interval_ms = 5
+# Obergrenze für die Warteschlange je überwachter Variable. Holt ein Client keine Meldungen ab,
+# puffert das Gateway so viele Werte je Variable; 600 reichen bei 100 ms Abfragetakt für 60 s
+# (L-Z5). open62541 begrenzt sonst auf 100.
+max_queue_size = 600
 
 # Absicherung (festgelegt am 29. November 2026). Die Dateien liegen außerhalb des Repositorys und
 # werden mit tools/make_server_cert.sh angelegt. "~/" steht für das Home-Verzeichnis, ein

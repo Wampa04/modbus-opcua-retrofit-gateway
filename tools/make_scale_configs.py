@@ -73,6 +73,7 @@ def main():
                  "[opcua]",
                  f"port = {base['opcua']['port']}",
                  f"min_publishing_interval_ms = {toml_value(base['opcua']['min_publishing_interval_ms'])}",
+                 f"max_queue_size = {toml_value(base['opcua']['max_queue_size'])}",
                  "",
                  "[opcua.security]",
                  *[f"{key} = {toml_value(base['opcua']['security'][key])}" for key in SECURITY_KEYS],

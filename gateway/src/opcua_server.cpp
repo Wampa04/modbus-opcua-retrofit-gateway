@@ -298,6 +298,9 @@ OpcUaServer::OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& opc
     // die Latenz nach unten, weil Meldungen nur in diesem Takt verschickt werden (L-P1)
     config.publishingIntervalLimits.min = opcua.minPublishingIntervalMs;
     config.samplingIntervalLimits.min = opcua.minPublishingIntervalMs;
+    // Obergrenze der Warteschlange je überwachter Variable; der Client fordert seine Größe an
+    // und bekommt höchstens diesen Wert (L-Z5)
+    config.queueSizeLimits.max = opcua.maxQueueSize;
 
     server_ = UA_Server_newWithConfig(&config);
     if (server_ == nullptr) {

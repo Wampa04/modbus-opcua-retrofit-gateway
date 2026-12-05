@@ -282,7 +282,7 @@ GatewayConfig parseConfig(std::string_view text, std::string_view sourceName,
 
     GatewayConfig config;
     const TableReader opcua = reader.child(reader.table("opcua"), "opcua");
-    opcua.rejectUnknownKeys({"port", "min_publishing_interval_ms", "security"});
+    opcua.rejectUnknownKeys({"port", "min_publishing_interval_ms", "max_queue_size", "security"});
     config.opcua.port = static_cast<std::uint16_t>(opcua.integer("port", 1, 65535));
     config.opcua.minPublishingIntervalMs = opcua.number("min_publishing_interval_ms");
     if (!(config.opcua.minPublishingIntervalMs >= 1.0 &&
@@ -290,6 +290,8 @@ GatewayConfig parseConfig(std::string_view text, std::string_view sourceName,
         opcua.fail(opcua.require("min_publishing_interval_ms"), "min_publishing_interval_ms",
                    "must be between 1 and 60000");
     }
+    config.opcua.maxQueueSize =
+        static_cast<std::uint32_t>(opcua.integer("max_queue_size", 1, 100'000));
     config.opcua.security =
         parseSecurity(opcua.child(opcua.table("security"), "security"), baseDir);
 

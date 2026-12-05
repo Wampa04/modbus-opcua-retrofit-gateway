@@ -172,8 +172,10 @@ int main(int argc, char* argv[]) {
         }
 
         gateway::OpcUaServer server{config.slaves, config.opcua};
-        std::println("[{}] OPC UA server on port {}, minimum publishing interval {} ms", timestamp(),
-                     config.opcua.port, config.opcua.minPublishingIntervalMs);
+        std::println("[{}] OPC UA server on port {}, minimum publishing interval {} ms, "
+                     "maximum queue size {}",
+                     timestamp(), config.opcua.port, config.opcua.minPublishingIntervalMs,
+                     config.opcua.maxQueueSize);
         std::println("[{}] OPC UA endpoints: Aes256_Sha256_RsaPss, Aes128_Sha256_RsaOaep, "
                      "Basic256Sha256 (SignAndEncrypt), user name and password, read-only",
                      timestamp());
