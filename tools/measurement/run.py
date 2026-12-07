@@ -29,14 +29,34 @@ OUTAGE_CABLE = {"reliability-source": "the Modbus slave (192.168.0.120)",
                 "reliability-target": "the desktop computer (192.168.0.100)"}
 
 
+REQUIRED_FILES = ("capture.pcap", "client.csv", "resources.csv", "gateway.log")
+
+
 def needed_sim_ports(slaves: int) -> list[int]:
     return list(range(SIM_BASE_PORT, SIM_BASE_PORT + slaves - 1))
+
+
+def slave_targets(slaves: int) -> list[str]:
+    """host:port aller Slaves der Konfiguration, für die Prüfung vom Pi aus."""
+    return [f"{SLAVE_HOST}:502"] + [f"{SIM_HOST}:{port}" for port in needed_sim_ports(slaves)]
+
+
+def remote_run_dir(spec: RunSpec, start_utc: str) -> str:
+    """Eigener Ordner je Versuch auf dem Pi, damit Wiederholungen nicht am alten Ordner scheitern."""
+    stamp = "".join(c for c in start_utc[:19] if c.isdigit())
+    return f"{PI_RUNS}/{spec.rel_dir}_{stamp}"
 
 
 def validity(meta: dict) -> tuple[bool, list[str]]:
     reasons = [f"aborted: {meta['error']}"] if "error" in meta else []
     if meta["scenario"] == "reference":
         return not reasons, reasons
+    if "pi_start_error" in meta:
+        reasons.append(f"pi start: {meta['pi_start_error']}")
+    if meta.get("scp_exit_code") != 0:
+        reasons.append(f"scp exit code {meta.get('scp_exit_code', 'missing')}")
+    if meta.get("missing_files", ["unknown"]):
+        reasons.append(f"missing files: {', '.join(meta.get('missing_files', ['unknown']))}")
     for key in ("throttled_before", "throttled_after"):
         if meta.get(key) != "0x0":
             reasons.append(f"{key.replace('_', ' ')}: {meta.get(key, 'missing')}")
@@ -97,8 +117,8 @@ def outage_prompts(scenario: str, events: list):
 
 
 def gateway_run(spec: RunSpec, run_dir: Path, duration: float, meta: dict):
-    remote_dir = f"{PI_RUNS}/{spec.rel_dir}"
-    start = pi_run("start", f"{PI_REPO}/gateway/config/{spec.config_name}", remote_dir)
+    remote_dir = meta["pi_dir"] = remote_run_dir(spec, meta["start_utc"])
+    start = pi_run("start", f"{PI_REPO}/gateway/config/{spec.config_name}", remote_dir, *slave_targets(spec.slaves))
     meta.update(key_values(start.stdout))
     if start.returncode != 0:
         meta["pi_start_error"] = f"exit {start.returncode}: {start.stderr.strip()}"
@@ -119,7 +139,9 @@ def gateway_run(spec: RunSpec, run_dir: Path, duration: float, meta: dict):
         values = key_values(stop.stdout)
         meta.update(throttled_after=values.get("throttled_after"), temp_after=values.get("temp_after"),
                     tcpdump_dropped=values.get("dropped"))
-        subprocess.run(["scp", "-q", "-r", f"{PI_HOST}:{remote_dir}/*", str(run_dir)], check=False)
+        copy = subprocess.run(["scp", "-q", "-r", f"{PI_HOST}:{remote_dir}/*", str(run_dir)], check=False)
+        meta["scp_exit_code"] = copy.returncode
+        meta["missing_files"] = [name for name in REQUIRED_FILES if not (run_dir / name).exists()]
 
 
 def reference_run(run_dir: Path):

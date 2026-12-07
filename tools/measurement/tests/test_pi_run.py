@@ -4,6 +4,7 @@ Läuft nur, wo bash und /proc vorhanden sind (Linux); unter Windows wird er übe
 """
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -73,6 +74,30 @@ class PiRunTest(unittest.TestCase):
         start = self.pi_run("start", str(self.config), str(self.tmp / "run"), FAKE_THROTTLED="0x50005")
         self.assertEqual(start.returncode, 2)
         self.assertEqual(parse(start.stdout)["throttled_before"], "0x50005")
+        self.assertFalse((self.tmp / "run").exists())
+
+    def test_start_refuses_while_gateway_runs(self):
+        first = self.tmp / "run1"
+        self.assertEqual(self.pi_run("start", str(self.config), str(first)).returncode, 0)
+        try:
+            second = self.pi_run("start", str(self.config), str(self.tmp / "run2"))
+            self.assertEqual(second.returncode, 3)
+            self.assertIn("still running", second.stderr)
+        finally:
+            self.pi_run("stop", str(first))
+
+    def test_start_checks_slaves_reachable(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            open_port = listener.getsockname()[1]
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                closed_port = probe.getsockname()[1]
+            start = self.pi_run("start", str(self.config), str(self.tmp / "run"),
+                                f"127.0.0.1:{open_port}", f"127.0.0.1:{closed_port}")
+        self.assertEqual(start.returncode, 4)
+        self.assertIn(f"127.0.0.1:{closed_port}", start.stderr)
         self.assertFalse((self.tmp / "run").exists())
 
     def test_start_refuses_existing_dir(self):

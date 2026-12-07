@@ -50,13 +50,18 @@ def exact_latencies(exchanges, messages, client_rows) -> dict[tuple[str, float],
             micros = round(stamp * 1e6)
             # client.csv hat Mikrosekunden, der Mitschnitt 100 ns: ±1 µs zulassen
             slaves = set().union(*(slaves_of_stamp.get(micros + d, set()) for d in (-1, 0, 1)))
+            candidates = []
             for slave in slaves:
                 times = responses.get(slave, [])
                 index = bisect_right(times, stamp + 1e-6) - 1
                 # Nur die Antwort direkt vor dem Zeitstempel; Werte aus nicht ausgewerteten Runden fallen weg
                 if index >= 0 and stamp - times[index] < POLL_INTERVAL_S / 2:
-                    key = (slave, times[index])
-                    sent[key] = max(sent.get(key, t_message), t_message)
+                    candidates.append((stamp - times[index], slave, times[index]))
+            if candidates:
+                # Teilen sich Slaves den Zeitstempel, gehört er zu der Antwort, die ihm am nächsten vorausgeht
+                _, slave, t_response = min(candidates)
+                key = (slave, t_response)
+                sent[key] = max(sent.get(key, t_message), t_message)
     return {key: t_message - key[1] for key, t_message in sent.items()}
 
 

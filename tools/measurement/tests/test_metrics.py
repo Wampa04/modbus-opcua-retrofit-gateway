@@ -32,8 +32,9 @@ class MetricsTest(unittest.TestCase):
         messages = [(T0 + 0.006, [stamp]), (T0 + 0.008, [stamp])]
         client_rows = [("ModbusSlave", stamp), ("Sim01", stamp)]
         latencies = exact_latencies(exchanges, messages, client_rows)
-        self.assertAlmostEqual(latencies[("ModbusSlave", T0 + 0.002)], 0.006, places=5)
+        # Mehrdeutiger Zeitstempel: nur der Slave, dessen Antwort direkt davor liegt, bekommt ihn
         self.assertAlmostEqual(latencies[("Sim01", T0 + 0.004)], 0.004, places=5)
+        self.assertNotIn(("ModbusSlave", T0 + 0.002), latencies)
 
     def test_exact_takes_last_message(self):
         exchanges = [("ModbusSlave", T0, T0 + 0.002)]

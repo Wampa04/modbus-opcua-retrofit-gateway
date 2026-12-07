@@ -1,10 +1,12 @@
 #!/bin/bash
 # Pi-Seite eines Messdurchlaufs. Wird von run.py per SSH aufgerufen (Skript über stdin).
 #
-#   pi_run.sh start <config_path> <run_dir>   Drosselung prüfen, Mitschnitt, Gateway, Ressourcen-Log
+#   pi_run.sh start <config_path> <run_dir> [host:port ...]
+#                                             Drosselung und Slaves prüfen, Mitschnitt, Gateway, Ressourcen-Log
 #   pi_run.sh stop <run_dir>                  alles beenden, Drosselung und verworfene Pakete melden
 #
-# Ausgabe: key=value-Zeilen auf stdout. Exit 2: Pi drosselt; Exit 3: Aufruf oder Zustand falsch.
+# Ausgabe: key=value-Zeilen auf stdout. Exit 2: Pi drosselt; Exit 3: Aufruf oder Zustand falsch
+# (auch: Gateway oder tcpdump eines abgebrochenen Laufs läuft noch); Exit 4: Slave vom Pi aus nicht erreichbar.
 # Einmalig auf dem Pi: Release-Build nach gateway/build-release, tcpdump ohne root
 # (sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump).
 set -euo pipefail
@@ -26,10 +28,21 @@ stop_pid() {
 }
 
 start() {
-    local config=$1 dir=$2 throttled
+    local config=$1 dir=$2 throttled target unreachable=()
+    shift 2
     throttled=$(value vcgencmd get_throttled)
     echo "throttled_before=$throttled"
     [ "$throttled" = "0x0" ] || exit 2
+    # Ein übrig gebliebenes Gateway würde Port 4840 belegen und statt des neuen gemessen
+    if pgrep -f "$GATEWAY" >/dev/null || pgrep -x tcpdump >/dev/null; then
+        echo "gateway or tcpdump of an earlier run still running, run stop on its run dir first" >&2
+        exit 3
+    fi
+    # Erreichbarkeit vom Pi aus, denn die Firewall des Desktop-Rechners prüft nur fremde Verbindungen
+    for target in "$@"; do
+        timeout 1 bash -c "</dev/tcp/${target%:*}/${target##*:}" 2>/dev/null || unreachable+=("$target")
+    done
+    [ ${#unreachable[@]} -eq 0 ] || { echo "slaves unreachable from the Pi: ${unreachable[*]}" >&2; exit 4; }
     [ -x "$GATEWAY" ] || { echo "gateway binary missing: $GATEWAY" >&2; exit 3; }
     [ -f "$config" ] || { echo "config missing: $config" >&2; exit 3; }
     [ ! -e "$dir" ] || { echo "run dir already exists: $dir" >&2; exit 3; }
@@ -74,7 +87,7 @@ stop() {
 }
 
 case "${1:-}" in
-    start) [ $# -eq 3 ] || exit 3; start "$2" "$3" ;;
+    start) [ $# -ge 3 ] || exit 3; start "${@:2}" ;;
     stop) [ $# -eq 2 ] || exit 3; stop "$2" ;;
-    *) echo "usage: pi_run.sh start <config> <run_dir> | stop <run_dir>" >&2; exit 3 ;;
+    *) echo "usage: pi_run.sh start <config> <run_dir> [host:port ...] | stop <run_dir>" >&2; exit 3 ;;
 esac
