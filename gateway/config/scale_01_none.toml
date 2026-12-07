@@ -1,0 +1,93 @@
+# Messreihe mit 1 Slave(s): realer Slave plus 0 simulierte, Abfragetakt 100 ms, Zeitüberschreitung 50 ms
+# Erzeugt von tools/make_scale_configs.py aus gateway.toml, nicht von Hand ändern.
+# Simulierte Slaves: python tools/sim_slaves.py --count 19 auf dem Desktop-Rechner
+# Endpunkt ohne Sicherheit zugeschaltet (Messung des Overheads der Verschlüsselung)
+
+[opcua]
+port = 4840
+min_publishing_interval_ms = 5
+max_queue_size = 600
+
+[opcua.security]
+certificate = "~/gateway-pki/own/server_cert.der"
+private_key = "~/gateway-pki/own/server_key.der"
+trusted_clients = "~/gateway-pki/trusted"
+users = "~/gateway-pki/users.toml"
+allow_unencrypted = true
+
+[log]
+values = false  # Messläufe ohne Wertezeilen
+
+[[slave]]
+name = "ModbusSlave"
+host = "192.168.0.120"
+port = 502
+unit_id = 1
+poll_interval_ms = 100
+response_timeout_ms = 50
+failures_until_offline = 3
+first_register = 0
+register_count = 8
+
+  [[slave.channel]]
+  name = "counter"
+  unit = ""
+  offset = 0
+  type = "uint16"
+  scale = 1
+  decimals = 0
+  no_value_marker = false
+
+  [[slave.channel]]
+  name = "runtime"
+  unit = "s"
+  offset = 1
+  type = "uint32_be"
+  scale = 1
+  decimals = 0
+  no_value_marker = false
+
+  [[slave.channel]]
+  name = "temperature"
+  unit = "°C"
+  offset = 3
+  type = "int16"
+  scale = 0.01
+  decimals = 2
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "accel_x"
+  unit = "mg"
+  offset = 4
+  type = "int16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "accel_y"
+  unit = "mg"
+  offset = 5
+  type = "int16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "accel_z"
+  unit = "mg"
+  offset = 6
+  type = "int16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true
+
+  [[slave.channel]]
+  name = "vibration"
+  unit = "mg"
+  offset = 7
+  type = "uint16"
+  scale = 1
+  decimals = 0
+  no_value_marker = true

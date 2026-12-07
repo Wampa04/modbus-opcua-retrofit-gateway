@@ -69,6 +69,8 @@ def main():
                  f"Abfragetakt {args.poll_interval_ms} ms, Zeitüberschreitung {args.response_timeout_ms} ms",
                  "# Erzeugt von tools/make_scale_configs.py aus gateway.toml, nicht von Hand ändern.",
                  "# Simulierte Slaves: python tools/sim_slaves.py --count 19 auf dem Desktop-Rechner",
+                 *(["# Endpunkt ohne Sicherheit zugeschaltet (Messung des Overheads der Verschlüsselung)"]
+                   if args.allow_unencrypted else []),
                  "",
                  "[opcua]",
                  f"port = {base['opcua']['port']}",
@@ -85,7 +87,9 @@ def main():
         lines += slave_block(real["name"], real["host"], real["port"], real["unit_id"], real)
         for index in range(size - 1):
             lines += slave_block(f"Sim{index + 1:02d}", args.sim_host, args.base_port + index, 1, real)
-        path = CONFIG_DIR / f"scale_{size:02d}.toml"
+        # Eigene Dateien, damit die Konfigurationen mit und ohne Sicherheit nebeneinander liegen
+        suffix = "_none" if args.allow_unencrypted else ""
+        path = CONFIG_DIR / f"scale_{size:02d}{suffix}.toml"
         path.write_text("\n".join(lines), encoding="utf-8")
         print(f"wrote {path}")
 
