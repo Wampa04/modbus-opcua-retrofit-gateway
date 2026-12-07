@@ -18,6 +18,7 @@ PI_REPO = "/home/oberndt/ba-retrofit-gateway"
 PI_GATEWAY = PI_REPO + "/gateway/build-release/gateway"
 PI_RUNS = "/home/oberndt/measurement-runs"
 SLAVE_HOST = "192.168.0.120"
+SIM_HOST = "192.168.0.100"  # Desktop-Rechner mit sim_slaves.py
 SIM_BASE_PORT = 5020
 OPCUA_URL = "opc.tcp://192.168.0.110:4840"
 
