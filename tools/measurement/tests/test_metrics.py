@@ -1,11 +1,14 @@
 """Tests für die Kennzahlen in analyse.py (synthetische Daten, keine Mitschnitte)."""
+import json
+from datetime import datetime, timezone
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from analyse import (approx_latencies, exact_latencies, mismatch_rate, reliability_source,
+from analyse import (analyse, approx_latencies, exact_latencies, mismatch_rate, reliability_source,
                      reliability_target, resource_stats, summary, trim)
 
 T0 = 1_796_000_000.0
@@ -44,6 +47,13 @@ class MetricsTest(unittest.TestCase):
         exchanges = [("ModbusSlave", T0, T0 + 0.002)]
         latencies = exact_latencies(exchanges, [(T0 + 0.004, [T0 + 0.0021004])], [("ModbusSlave", T0 + 0.002100)])
         self.assertIn(("ModbusSlave", T0 + 0.002), latencies)
+
+    def test_exact_ignores_stamps_without_own_response(self):
+        # Werte aus Runden nach dem ausgewerteten Bereich dürfen nicht der letzten Antwort zugeschlagen werden
+        exchanges = [("ModbusSlave", T0, T0 + 0.002)]
+        stamp = T0 + 10.0021
+        latencies = exact_latencies(exchanges, [(T0 + 10.005, [stamp])], [("ModbusSlave", stamp)])
+        self.assertEqual(latencies, {})
 
     def test_approx_first_after_response(self):
         latencies = approx_latencies([("ModbusSlave", T0 - 0.001, T0)], [T0 - 0.001, T0 + 0.002, T0 + 0.007])
@@ -90,6 +100,57 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(reliability_target(rows, exchanges), {"polls": 90, "received": 90, "lost": 0})
         rows = rows[:40] + rows[50:]
         self.assertEqual(reliability_target(rows, exchanges)["lost"], 10)
+
+    def test_analyse_writes_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "reference" / "01slaves" / "run1"
+            run_dir.mkdir(parents=True)
+            rows = "\n".join(f"{T0 + i * 0.1:.6f},{1.5 + (i % 10) * 0.1:.3f},1" for i in range(3100))
+            (run_dir / "reference.csv").write_text("t_unix,rtt_ms,ok\n" + rows + "\n")
+            (run_dir / "meta.json").write_text(json.dumps({"scenario": "reference", "valid": True}))
+            invalid = root / "secure" / "05slaves" / "run1_invalid_1"
+            invalid.mkdir(parents=True)
+            (invalid / "meta.json").write_text(json.dumps({"valid": False, "invalid_reasons": ["client exit code 1"]}))
+            results = analyse(root)
+            table = (results / "modbus_rtt.csv").read_text().splitlines()
+            self.assertTrue(table[1].startswith("reference,1,3000,"))
+            self.assertIn("client exit code 1", (results / "invalid_runs.csv").read_text())
+
+    def test_analyse_gateway_runs(self):
+        # extract wird durch synthetische Daten ersetzt: 3.200 Runden, Antwort 2 ms nach der Anfrage,
+        # Nachricht 3 ms nach der Antwort
+        import types
+        polls = [T0 + i * 0.1 for i in range(3200)]
+        fake = types.SimpleNamespace(
+            modbus_exchanges=lambda pcap: [("ModbusSlave", t, t + 0.002) for t in polls],
+            opcua_out_times=lambda pcap: [t + 0.005 for t in polls],
+            opcua_messages=lambda pcap: [(t + 0.005, [t + 0.0021]) for t in polls],
+            bytes_out=lambda pcap: 310_000)
+        sys.modules["extract"] = fake
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for scenario in ("secure", "none"):
+                    run_dir = root / scenario / "01slaves" / "run1"
+                    run_dir.mkdir(parents=True)
+                    stamps = [datetime.fromtimestamp(t + 0.0021, timezone.utc).isoformat() for t in polls]
+                    (run_dir / "client.csv").write_text("recv_utc,slave,variable,status,source_utc,server_utc,value\n" + "".join(
+                        f",ModbusSlave,counter,Good,{s},,1\n" for s in stamps))
+                    (run_dir / "resources.csv").write_text("t_unix,utime_ticks,stime_ticks,rss_kb\n" + "".join(
+                        f"{T0 + k},{10 * k},0,4096\n" for k in range(10)))
+                    (run_dir / "meta.json").write_text(json.dumps(
+                        {"scenario": scenario, "valid": True, "clk_tck": "100", "duration_s": 310,
+                         "duration_override": None, "throttled_after": "0x0"}))
+                results = analyse(root)
+                latency = (results / "latency.csv").read_text().splitlines()
+                self.assertEqual(latency[1].split(",")[:4], ["secure", "1", "approx", "3000"])
+                self.assertAlmostEqual(float(latency[1].split(",")[6]), 3.0, places=2)
+                self.assertEqual(latency[2].split(",")[:4], ["none", "1", "exact", "3000"])
+                self.assertEqual((results / "approximation.csv").read_text().splitlines()[1], "1,0.0000")
+                self.assertTrue((results / "encryption_overhead.csv").read_text().splitlines()[1].startswith("1,0.0000"))
+        finally:
+            del sys.modules["extract"]
 
 
 if __name__ == "__main__":
