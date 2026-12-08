@@ -76,7 +76,7 @@ def opcua_out_times(pcap: Path) -> list[float]:
 
 
 def opcua_messages(pcap: Path) -> list[tuple[float, list[float]]]:
-    rows = tshark(pcap, "tcp.srcport==4840 && opcua.SourceTimestamp", "frame.time_epoch", "opcua.SourceTimestamp")
+    rows = tshark(pcap, "tcp.srcport==4840 && opcua.datavalue.SourceTimestamp", "frame.time_epoch", "opcua.datavalue.SourceTimestamp")
     return parse_opcua_messages((float(t), stamps) for t, stamps in rows)
 
 
