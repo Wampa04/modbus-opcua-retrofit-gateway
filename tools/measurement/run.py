@@ -47,6 +47,15 @@ def remote_run_dir(spec: RunSpec, start_utc: str) -> str:
     return f"{PI_RUNS}/{spec.rel_dir}_{stamp}"
 
 
+def last_recv_unix(csv: Path):
+    """Empfangszeit des letzten Werts im Client-Log (None, wenn keine Daten)."""
+    try:
+        lines = csv.read_text().splitlines()
+        return datetime.fromisoformat(lines[-1].split(",", 1)[0]).timestamp() if len(lines) > 1 else None
+    except (OSError, ValueError):
+        return None
+
+
 def validity(meta: dict) -> tuple[bool, list[str]]:
     reasons = [f"aborted: {meta['error']}"] if "error" in meta else []
     if meta["scenario"] == "reference":
@@ -62,6 +71,14 @@ def validity(meta: dict) -> tuple[bool, list[str]]:
             reasons.append(f"{key.replace('_', ' ')}: {meta.get(key, 'missing')}")
     if meta.get("client_exit_code") != 0:
         reasons.append(f"client exit code {meta.get('client_exit_code', 'missing')}")
+    if meta["scenario"] in OUTAGE_S:
+        # Ein Ausfalllauf zählt nur, wenn nach dem Stecken wieder Werte beim Client ankommen
+        events = {e["what"]: e["t_unix"] for e in meta.get("events", [])}
+        last = meta.get("last_client_recv_unix")
+        if "unplug" not in events or "plug" not in events:
+            reasons.append("outage not carried out (unplug/plug event missing)")
+        elif last is None or last < events["plug"] + 5:
+            reasons.append("client received no data after the cable was plugged back in")
     if meta.get("tcpdump_dropped") != "0":
         reasons.append(f"tcpdump dropped {meta.get('tcpdump_dropped', 'missing')} packets")
     return not reasons, reasons
@@ -142,6 +159,7 @@ def gateway_run(spec: RunSpec, run_dir: Path, duration: float, meta: dict):
         copy = subprocess.run(["scp", "-q", "-r", f"{PI_HOST}:{remote_dir}/*", str(run_dir)], check=False)
         meta["scp_exit_code"] = copy.returncode
         meta["missing_files"] = [name for name in REQUIRED_FILES if not (run_dir / name).exists()]
+        meta["last_client_recv_unix"] = last_recv_unix(run_dir / "client.csv")
 
 
 def reference_run(run_dir: Path):
