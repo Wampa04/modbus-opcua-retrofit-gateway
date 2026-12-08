@@ -37,7 +37,7 @@ USER = "reader"
 PUBLISHING_INTERVAL_MS = 5
 
 # Beim Kabeltest meldet asyncua jede Sekunde einen Traceback und verdeckt die Aufforderung zum Stecken.
-logging.getLogger("asyncua.client.ua_session").addFilter(
+logging.getLogger("asyncua.client.ua_session.UaSession").addFilter(
     lambda record: "Publish iteration crashed" not in record.getMessage())
 
 
