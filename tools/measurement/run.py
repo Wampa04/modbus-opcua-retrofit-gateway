@@ -24,7 +24,7 @@ from layout import (MEASUREMENTS, OPCUA_URL, PI_HOST, PI_REPO, PI_RUNS, POLL_INT
 PI_RUN = Path(__file__).resolve().parent / "pi_run.sh"
 MEASURE_CLIENT = REPO / "tools" / "measure_client.py"
 OUTAGE_START_S = 60
-OUTAGE_S = {"reliability-source": 15, "reliability-target": 40}
+OUTAGE_S = {"reliability-source": 15, "reliability-target": 30}
 OUTAGE_CABLE = {"reliability-source": "the Modbus slave (192.168.0.120)",
                 "reliability-target": "the desktop computer (192.168.0.100)"}
 
