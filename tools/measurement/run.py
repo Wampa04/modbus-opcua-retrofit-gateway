@@ -109,10 +109,10 @@ def check_clean_worktree():
 def outage_prompts(scenario: str, events: list):
     """Fordert nach OUTAGE_START_S zum Ziehen und nach OUTAGE_S zum Stecken auf (Uhr des Desktop-Rechners)."""
     time.sleep(OUTAGE_START_S)
-    input(f"\n>>> UNPLUG the cable of {OUTAGE_CABLE[scenario]} now, then press Enter ")
+    input(f"\a\n>>> UNPLUG the cable of {OUTAGE_CABLE[scenario]} now, then press Enter ")
     events.append({"what": "unplug", "t_unix": time.time()})
     time.sleep(OUTAGE_S[scenario])
-    input(f">>> PLUG the cable of {OUTAGE_CABLE[scenario]} back in now, then press Enter ")
+    input(f"\a>>> PLUG the cable of {OUTAGE_CABLE[scenario]} back in now, then press Enter ")
     events.append({"what": "plug", "t_unix": time.time()})
 
 

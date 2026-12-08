@@ -21,6 +21,7 @@ import argparse
 import asyncio
 import csv
 import getpass
+import logging
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -34,6 +35,10 @@ APPLICATION_URI = "urn:ba-retrofit-gateway:measure-client"
 NAMESPACE_URI = "urn:ba-retrofit-gateway"
 USER = "reader"
 PUBLISHING_INTERVAL_MS = 5
+
+# Beim Kabeltest meldet asyncua jede Sekunde einen Traceback und verdeckt die Aufforderung zum Stecken.
+logging.getLogger("asyncua.client.ua_session").addFilter(
+    lambda record: "Publish iteration crashed" not in record.getMessage())
 
 
 def iso(ts):
