@@ -67,7 +67,9 @@ class Recorder:
 
 async def run(args):
     client_dir = Path(args.client_dir).expanduser()
-    client = Client(args.url, timeout=10)
+    # Ohne auto_reconnect gibt asyncua eine Sekunde nach dem Kabelzug auf. Mit Wiederverbindung nimmt der Client
+    # die Sitzung auf einem neuen Kanal wieder auf und übernimmt die Subscription; Pausen höchstens 5 s.
+    client = Client(args.url, timeout=10, auto_reconnect=True, reconnect_max_delay=5)
     client.application_uri = APPLICATION_URI
     client.name = "Retrofit-Gateway measurement client"
     if args.policy == "rsapss":
