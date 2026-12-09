@@ -1,0 +1,42 @@
+path,reasons
+reliability-source/01slaves/run1_invalid_1,
+reliability-target/01slaves/run1_invalid_1,
+reliability-target/01slaves/run1_invalid_2,"scp exit code 255; missing files: capture.pcap, resources.csv, gateway.log; throttled after: None; tcpdump dropped None packets"
+reliability-target/01slaves/run1_invalid_3,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run1_invalid_4,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run1_invalid_5,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run1_invalid_6,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run1_invalid_7,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run1_invalid_8,
+reliability-target/01slaves/run2_invalid_1,
+reliability-target/01slaves/run2_invalid_10,aborted: KeyboardInterrupt(); missing files: client.csv; client exit code missing; outage not carried out (unplug/plug event missing)
+reliability-target/01slaves/run2_invalid_11,client received no data after the cable was plugged back in
+reliability-target/01slaves/run2_invalid_12,client received no data after the cable was plugged back in
+reliability-target/01slaves/run2_invalid_13,client received no data after the cable was plugged back in
+reliability-target/01slaves/run2_invalid_14,client received no data after the cable was plugged back in
+reliability-target/01slaves/run2_invalid_15,client received no data after the cable was plugged back in
+reliability-target/01slaves/run2_invalid_16,client received no data after the cable was plugged back in
+reliability-target/01slaves/run2_invalid_2,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run2_invalid_3,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run2_invalid_4,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run2_invalid_5,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run2_invalid_6,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run2_invalid_7,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run2_invalid_8,
+reliability-target/01slaves/run2_invalid_9,
+reliability-target/01slaves/run3_invalid_1,
+reliability-target/01slaves/run3_invalid_10,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Connection timed out; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run3_invalid_11,
+reliability-target/01slaves/run3_invalid_12,"scp exit code 255; missing files: capture.pcap, resources.csv, gateway.log; throttled after: None; outage not carried out (unplug/plug event missing); tcpdump dropped None packets"
+reliability-target/01slaves/run3_invalid_13,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; outage not carried out (unplug/plug event missing); tcpdump dropped missing packets
+reliability-target/01slaves/run3_invalid_14,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; outage not carried out (unplug/plug event missing); tcpdump dropped missing packets
+reliability-target/01slaves/run3_invalid_15,aborted: KeyboardInterrupt(); missing files: client.csv; client exit code missing; outage not carried out (unplug/plug event missing)
+reliability-target/01slaves/run3_invalid_16,
+reliability-target/01slaves/run3_invalid_2,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run3_invalid_3,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run3_invalid_4,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Unknown error; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets
+reliability-target/01slaves/run3_invalid_5,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run3_invalid_6,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run3_invalid_7,"pi start: exit 3: gateway or tcpdump of an earlier run still running, run stop on its run dir first; scp exit code missing; missing files: unknown; throttled after: missing; client exit code missing; tcpdump dropped missing packets"
+reliability-target/01slaves/run3_invalid_8,"scp exit code 255; missing files: capture.pcap, resources.csv, gateway.log; throttled after: None; tcpdump dropped None packets"
+reliability-target/01slaves/run3_invalid_9,pi start: exit 255: ssh: connect to host 192.168.0.110 port 22: Connection timed out; scp exit code missing; missing files: unknown; throttled before: missing; throttled after: missing; client exit code missing; tcpdump dropped missing packets

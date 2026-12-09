@@ -1,0 +1,7 @@
+scenario,run,outage_s,outage_pi_s,detect_ms,detect_cycles,recover_ms,recover_cycles,marked_missing,unmarked_missing
+reliability-source,1,18.4724,20.9990,348.4361,3,3.5849,0,1463,0
+reliability-source,2,18.8627,26.6992,348.8619,3,3.3979,0,1862,0
+reliability-source,3,21.2668,21.7997,349.0939,3,2.7368,0,1519,0
+reliability-target,1,38.8805,,,,,,0,0
+reliability-target,2,37.0167,,,,,,0,0
+reliability-target,3,40.1442,,,,,,0,0
