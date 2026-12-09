@@ -8,8 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from analyse import (analyse, approx_latencies, exact_latencies, mismatch_rate, reliability_source,
-                     reliability_target, resource_stats, summary, trim)
+from analyse import (analyse, approx_latencies, exact_latencies, mismatch_rate, outage_s, reliability_source,
+                     resource_stats, summary, trim, value_gaps)
 
 T0 = 1_796_000_000.0
 
@@ -82,25 +82,41 @@ class MetricsTest(unittest.TestCase):
         self.assertAlmostEqual(stats["rss_max_mb"], 4400 / 1024)
 
     def test_reliability_source(self):
-        rows = [("ModbusSlave", "counter", "Good", T0 + 9.9, 1), ("ModbusSlave", "counter", "Good", T0 + 10.0, 1),
-                ("ModbusSlave", "counter", "UncertainLastUsableValue", T0 + 10.1, 1),
-                ("ModbusSlave", "counter", "UncertainLastUsableValue", T0 + 10.2, 1),
-                ("ModbusSlave", "counter", "BadNoCommunication", T0 + 10.3, None),
-                ("ModbusSlave", "counter", "Good", T0 + 25.1, 16)]
-        exchanges = [("ModbusSlave", T0 + 9.998, T0 + 10.0), ("ModbusSlave", T0 + 24.998, T0 + 25.0)]
-        result = reliability_source(rows, exchanges)
-        self.assertEqual(result, {"detect_cycles": 3, "recover_cycles": 1, "unmarked_gaps": 0})
+        # (slave, variable, status, source_ts, value, server_ts); Ausfall nach dem Wert von T0 + 10.0
+        last = T0 + 10.0
+        rows = [("ModbusSlave", "counter", "Good", T0 + 9.9, 1, T0 + 9.9), ("ModbusSlave", "counter", "Good", last, 1, last),
+                ("ModbusSlave", "counter", "UncertainLastUsableValue", last, 1, T0 + 10.15),
+                ("ModbusSlave", "counter", "BadNoCommunication", last, None, T0 + 10.35),
+                ("ModbusSlave", "counter", "Good", T0 + 25.1036, 16, T0 + 25.1037)]
+        syn_acks = [T0 + 1.0, T0 + 25.1]  # erste Verbindung beim Start, zweite nach dem Ausfall
+        result = reliability_source(rows, syn_acks)
+        self.assertEqual((result["detect_cycles"], result["recover_cycles"]), (3, 0))
+        self.assertAlmostEqual(result["detect_ms"], 350, places=3)
+        self.assertAlmostEqual(result["recover_ms"], 3.6, places=3)
+        self.assertAlmostEqual(result["outage_pi_s"], 15.1, places=6)
 
-    def test_reliability_source_unmarked_gap(self):
-        rows = [("ModbusSlave", "counter", "Good", T0 + 10.0, 1), ("ModbusSlave", "counter", "Good", T0 + 12.0, 3)]
-        self.assertEqual(reliability_source(rows, [])["unmarked_gaps"], 1)
+    def test_reliability_source_without_outage(self):
+        rows = [("ModbusSlave", "counter", "Good", T0, 1, T0)]
+        self.assertIsNone(reliability_source(rows, [])["detect_cycles"])
 
-    def test_reliability_target(self):
-        exchanges = [("ModbusSlave", T0 + i * 0.1, T0 + i * 0.1 + 0.002) for i in range(100)]
-        rows = [("ModbusSlave", "counter", "Good", t + 0.0001, 1) for _, _, t in exchanges[:90]]
-        self.assertEqual(reliability_target(rows, exchanges), {"polls": 90, "received": 90, "lost": 0})
-        rows = rows[:40] + rows[50:]
-        self.assertEqual(reliability_target(rows, exchanges)["lost"], 10)
+    def test_value_gaps(self):
+        good = [("S", "counter", "Good", T0 + i * 0.1, 1, T0 + i * 0.1) for i in range(10)]
+        self.assertEqual(value_gaps(good), {"marked_missing": 0, "unmarked_missing": 0, "duplicates": 0})
+        # Zwei Werte fehlen ohne Kennzeichnung, ein Wert doppelt
+        lost = good[:3] + good[5:] + [good[-1]]
+        self.assertEqual(value_gaps(lost), {"marked_missing": 0, "unmarked_missing": 2, "duplicates": 1})
+        # Dieselbe Lücke mit Uncertain dazwischen ist gekennzeichnet
+        marked = good[:3] + [("S", "counter", "UncertainLastUsableValue", T0 + 0.2, 1, T0 + 0.35)] + good[5:]
+        self.assertEqual(value_gaps(marked)["marked_missing"], 2)
+        self.assertEqual(value_gaps(marked)["unmarked_missing"], 0)
+        # ConnectionState zählt nicht
+        state = [("S", "ConnectionState", "Good", T0, 1, T0), ("S", "ConnectionState", "Good", T0 + 1, 1, T0 + 1)]
+        self.assertEqual(value_gaps(state)["unmarked_missing"], 0)
+
+    def test_outage_s(self):
+        meta = {"events": [{"what": "unplug", "t_unix": T0}, {"what": "plug", "t_unix": T0 + 18.5}]}
+        self.assertAlmostEqual(outage_s(meta), 18.5)
+        self.assertIsNone(outage_s({"events": []}))
 
     def test_analyse_writes_tables(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,7 +131,7 @@ class MetricsTest(unittest.TestCase):
             (invalid / "meta.json").write_text(json.dumps({"valid": False, "invalid_reasons": ["client exit code 1"]}))
             results = analyse(root)
             table = (results / "modbus_rtt.csv").read_text().splitlines()
-            self.assertTrue(table[1].startswith("reference,1,3000,"))
+            self.assertTrue(table[1].startswith("reference,1,real,3000,"))
             self.assertIn("client exit code 1", (results / "invalid_runs.csv").read_text())
 
     def test_analyse_gateway_runs(self):

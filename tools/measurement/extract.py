@@ -80,5 +80,11 @@ def opcua_messages(pcap: Path) -> list[tuple[float, list[float]]]:
     return parse_opcua_messages((float(t), stamps) for t, stamps in rows)
 
 
+def modbus_syn_acks(pcap: Path) -> list[float]:
+    """Zeitpunkte, zu denen der reale Slave einen Verbindungsaufbau annimmt (SYN/ACK von Port 502)."""
+    rows = tshark(pcap, "tcp.srcport==502 && tcp.flags.syn==1 && tcp.flags.ack==1", "frame.time_epoch")
+    return sorted(float(r[0]) for r in rows)
+
+
 def bytes_out(pcap: Path) -> int:
     return sum(int(r[0]) for r in tshark(pcap, "tcp.srcport==4840", "frame.len"))
