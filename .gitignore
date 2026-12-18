@@ -1,0 +1,16 @@
+# CLion / CMake
+cmake-build-*/
+build*/
+.idea
+
+# Python
+__pycache__/
+
+# Secrets: passwords, keys and certificates stay outside the repository
+*.env
+.env.*
+!.env.example
+*.pem
+*.der
+*.key
+password.txt
