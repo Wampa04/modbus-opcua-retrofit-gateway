@@ -19,10 +19,10 @@ namespace gateway {
 namespace {
 
 constexpr const char* kNamespaceUri = "urn:ba-retrofit-gateway";
-// Muss mit der URI im Serverzertifikat übereinstimmen (tools/make_server_cert.sh)
+// Must match the URI in the server certificate (tools/make_server_cert.sh)
 constexpr const char* kApplicationUri = "urn:ba-retrofit-gateway:server";
 
-// Sicherheitsrichtlinien, jeweils nur mit SignAndEncrypt (festgelegt am 29. November 2026)
+// Security policies, each only with SignAndEncrypt (decided on 29 November 2026)
 const UA_String kPolicyAes256Sha256RsaPss =
     UA_STRING_STATIC("http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss");
 const UA_String kPolicyAes128Sha256RsaOaep =
@@ -30,7 +30,7 @@ const UA_String kPolicyAes128Sha256RsaOaep =
 const UA_String kPolicyBasic256Sha256 =
     UA_STRING_STATIC("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256");
 
-// Statuscode je Messgröße: zuerst der Zustand der Verbindung, dann der Wert selbst
+// Status code per quantity: first the connection state, then the value itself
 UA_StatusCode statusFor(const Sample& sample, bool hasValue) {
     switch (sample.quality) {
         case SampleQuality::WaitingForData:
@@ -42,13 +42,13 @@ UA_StatusCode statusFor(const Sample& sample, bool hasValue) {
         case SampleQuality::LastUsable:
             return hasValue ? UA_STATUSCODE_UNCERTAINLASTUSABLEVALUE : UA_STATUSCODE_BADSENSORFAILURE;
         case SampleQuality::Good:
-            // 0x8000 im Register: Sensor liefert keinen Wert (Q-F2)
+            // 0x8000 in the register: sensor delivers no value (Q-F2)
             return hasValue ? UA_STATUSCODE_GOOD : UA_STATUSCODE_BADSENSORFAILURE;
     }
     return UA_STATUSCODE_BADINTERNALERROR;
 }
 
-// Bricht ab, wenn ein Knoten nicht angelegt werden konnte
+// Aborts if a node could not be added
 void check(UA_StatusCode status, const std::string& node) {
     if (status != UA_STATUSCODE_GOOD) {
         throw std::runtime_error("adding node " + node + " failed: " + UA_StatusCode_name(status));
@@ -74,9 +74,9 @@ UA_LocalizedText text(const std::string& s) {
     return UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>(s.c_str()));
 }
 
-// Clients dürfen den Adressraum nicht verändern: Knoten und Referenzen anlegen oder
-// löschen bleibt dem Gateway selbst vorbehalten (Q-S1). Ohne diese Sperre erlaubt die
-// Standard-Zugriffskontrolle von open62541 auch anonymen Clients AddNodes und DeleteNodes.
+// Clients must not modify the address space: adding or deleting nodes and references
+// is reserved for the gateway itself (Q-S1). Without this lock, open62541's default
+// access control allows AddNodes and DeleteNodes even for anonymous clients.
 UA_Boolean denyAddNode(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
                        const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
                        const UA_AddNodesItem* /*item*/) {
@@ -101,9 +101,9 @@ UA_Boolean denyDeleteReference(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
     return false;
 }
 
-// Angemeldete Benutzer haben nur Leserecht: keine Attribute schreiben, keine Werte schreiben,
-// keine Methoden aufrufen (Q-S1, L-S2). Das Gateway selbst schreibt über die Admin-Sitzung,
-// für die open62541 diese Prüfungen nicht anwendet.
+// Logged-in users have read access only: no writing attributes, no writing values,
+// no calling methods (Q-S1, L-S2). The gateway itself writes through the admin session,
+// to which open62541 does not apply these checks.
 UA_UInt32 readOnlyRightsMask(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
                              const UA_NodeId* /*sessionId*/, void* /*sessionContext*/,
                              const UA_NodeId* /*nodeId*/, void* /*nodeContext*/) {
@@ -129,11 +129,11 @@ UA_Boolean denyExecuteOnObject(UA_Server* /*server*/, UA_AccessControl* /*ac*/,
     return false;
 }
 
-// Anmeldung der Standard-Zugriffskontrolle; ein Gateway-Prozess hat genau einen Server
+// Session activation of the default access control; a gateway process has exactly one server
 decltype(UA_AccessControl::activateSession) g_defaultActivateSession = nullptr;
 
-// Anmeldung nur mit Benutzername und Passwort. Die Standard-Zugriffskontrolle nimmt sonst auch
-// ein Benutzerzertifikat an, sobald eine Zertifikatsprüfung eingerichtet ist.
+// Login only with user name and password. Otherwise the default access control also accepts
+// a user certificate as soon as certificate verification is set up.
 UA_StatusCode activatePasswordSession(UA_Server* server, UA_AccessControl* ac,
                                       const UA_EndpointDescription* endpoint,
                                       const UA_ByteString* remoteCertificate,
@@ -159,7 +159,7 @@ std::vector<UA_Byte> readBinaryFile(const std::filesystem::path& path, std::stri
     return data;
 }
 
-// Zeigt auf die Daten, ohne sie zu kopieren; open62541 kopiert beim Einrichten selbst
+// Points to the data without copying it; open62541 makes its own copy during setup
 UA_ByteString byteStringOf(std::vector<UA_Byte>& data) {
     return UA_ByteString{data.size(), data.data()};
 }
@@ -170,8 +170,8 @@ void require(UA_StatusCode status, std::string_view what) {
     }
 }
 
-// Zertifikatsprüfung über den Ordner der zugelassenen Clients. open62541 liest den Ordner bei
-// jeder Prüfung neu ein, ein neues Client-Zertifikat gilt also ohne Neustart.
+// Certificate verification via the folder of trusted clients. open62541 rereads the folder on
+// every check, so a new client certificate takes effect without a restart.
 void useTrustedClients(UA_CertificateVerification& verification,
                        const std::filesystem::path& folder) {
     const std::string path = folder.string();
@@ -190,7 +190,7 @@ void useTrustedClients(UA_CertificateVerification& verification,
     }
 }
 
-// Sicherheitsrichtlinien, Zertifikatsprüfung, Benutzer und Endpunkte (Q-S3, L-S3, L-S4)
+// Security policies, certificate verification, users and endpoints (Q-S3, L-S3, L-S4)
 void configureSecurity(UA_ServerConfig& config, const SecurityConfig& security) {
     if (!std::filesystem::is_directory(security.trustedClients)) {
         throw std::runtime_error(
@@ -212,7 +212,7 @@ void configureSecurity(UA_ServerConfig& config, const SecurityConfig& security) 
     useTrustedClients(config.secureChannelPKI, security.trustedClients);
     useTrustedClients(config.sessionPKI, security.trustedClients);
 
-    // None bleibt als Richtlinie vorhanden, weil Clients darüber die Endpunkte abfragen
+    // None stays as a policy because clients use it to query the endpoints
     require(UA_ServerConfig_addSecurityPolicyNone(&config, &certificate), "SecurityPolicy None");
     require(UA_ServerConfig_addSecurityPolicyAes256Sha256RsaPss(&config, &certificate, &key),
             "SecurityPolicy Aes256_Sha256_RsaPss");
@@ -221,8 +221,8 @@ void configureSecurity(UA_ServerConfig& config, const SecurityConfig& security) 
     require(UA_ServerConfig_addSecurityPolicyBasic256Sha256(&config, &certificate, &key),
             "SecurityPolicy Basic256Sha256");
 
-    // Kein anonymer Zugang. Das Passwort wird auch über einen unverschlüsselten Kanal nur
-    // verschlüsselt übertragen; open62541 nimmt dafür Basic256Sha256.
+    // No anonymous access. Even over an unencrypted channel the password is only sent
+    // encrypted; open62541 uses Basic256Sha256 for that.
     std::vector<UA_UsernamePasswordLogin> logins;
     for (const auto& user : users) {
         logins.push_back({UA_STRING(const_cast<char*>(user.name.c_str())),
@@ -232,7 +232,7 @@ void configureSecurity(UA_ServerConfig& config, const SecurityConfig& security) 
                                      logins.data()),
             "access control");
 
-    // Nur Benutzername und Passwort anbieten, keine Anmeldung mit Benutzerzertifikat
+    // Offer only user name and password, no login with a user certificate
     UA_AccessControl& ac = config.accessControl;
     std::size_t kept = 0;
     for (std::size_t i = 0; i < ac.userTokenPoliciesSize; ++i) {
@@ -268,7 +268,7 @@ void configureSecurity(UA_ServerConfig& config, const SecurityConfig& security) 
                                             UA_MESSAGESECURITYMODE_NONE),
                 "adding endpoint without security");
     } else {
-        // Über None nur die Endpunkte abfragen, keine Sitzung
+        // Over None only query the endpoints, no session
         config.securityPolicyNoneDiscoveryOnly = true;
     }
 }
@@ -294,12 +294,12 @@ OpcUaServer::OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& opc
         throw;
     }
 
-    // Untergrenze für Sende- und Abtastintervall der Abonnements; das Sendeintervall begrenzt
-    // die Latenz nach unten, weil Meldungen nur in diesem Takt verschickt werden (L-P1)
+    // Lower bound for the publishing and sampling intervals of subscriptions; the publishing
+    // interval sets the floor for latency, because notifications are only sent at this rate (L-P1)
     config.publishingIntervalLimits.min = opcua.minPublishingIntervalMs;
     config.samplingIntervalLimits.min = opcua.minPublishingIntervalMs;
-    // Obergrenze der Warteschlange je überwachter Variable; der Client fordert seine Größe an
-    // und bekommt höchstens diesen Wert (L-Z5)
+    // Upper bound of the queue per monitored variable; the client requests its size
+    // and gets at most this value (L-Z5)
     config.queueSizeLimits.max = opcua.maxQueueSize;
 
     server_ = UA_Server_newWithConfig(&config);
@@ -310,7 +310,7 @@ OpcUaServer::OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& opc
     try {
         for (std::size_t i = 0; i < slaves_.size(); ++i) {
             addSlaveNodes(slaves_[i]);
-            // Startzustand: noch kein Wert gelesen
+            // Initial state: no value read yet
             const UA_StatusCode status = update(i, Sample{});
             if (status != UA_STATUSCODE_GOOD) {
                 throw std::runtime_error("initialising " + slaves_[i].config.name +
@@ -318,7 +318,7 @@ OpcUaServer::OpcUaServer(std::vector<SlaveConfig> slaves, const OpcUaConfig& opc
             }
         }
     } catch (...) {
-        // Der Destruktor läuft bei einer Ausnahme im Konstruktor nicht
+        // The destructor does not run on an exception in the constructor
         UA_Server_delete(server_);
         throw;
     }
@@ -344,13 +344,13 @@ UA_StatusCode OpcUaServer::update(std::size_t index, const Sample& sample) {
         UA_DataValue_init(&dataValue);
         UA_Double v = hasValue ? *value : 0.0;
         if (hasValue && !UA_StatusCode_isBad(status)) {
-            // Zeigt auf v; UA_Server_writeDataValue kopiert den Wert
+            // Points to v; UA_Server_writeDataValue copies the value
             UA_Variant_setScalar(&dataValue.value, &v, &UA_TYPES[UA_TYPES_DOUBLE]);
             dataValue.hasValue = true;
         }
         dataValue.hasStatus = true;
         dataValue.status = status;
-        // Quell-Zeitstempel = Zeitpunkt der letzten beantworteten Modbus-Abfrage (L-F2)
+        // Source timestamp = time of the last answered Modbus poll (L-F2)
         if (sample.sourceTime != 0) {
             dataValue.hasSourceTimestamp = true;
             dataValue.sourceTimestamp = sample.sourceTime;
@@ -366,7 +366,7 @@ UA_StatusCode OpcUaServer::update(std::size_t index, const Sample& sample) {
         }
     }
 
-    // Zustand der Verbindung zum Slave (L-Z1)
+    // State of the connection to the slave (L-Z1)
     UA_String state = UA_STRING(const_cast<char*>(connectionStateText(sample.quality)));
     UA_Variant stateValue;
     UA_Variant_setScalar(&stateValue, &state, &UA_TYPES[UA_TYPES_STRING]);
@@ -379,7 +379,7 @@ UA_StatusCode OpcUaServer::update(std::size_t index, const Sample& sample) {
 void OpcUaServer::addSlaveNodes(const SlaveNodes& slave) {
     const std::string& slaveName = slave.config.name;
 
-    // Objekt für den Slave unter Objects
+    // Object for the slave under Objects
     UA_ObjectAttributes objAttr = UA_ObjectAttributes_default;
     objAttr.displayName = text(slaveName);
     objAttr.description = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"),
@@ -395,7 +395,7 @@ void OpcUaServer::addSlaveNodes(const SlaveNodes& slave) {
     for (std::size_t i = 0; i < slave.config.channels.size(); ++i) {
         const Channel& channel = slave.config.channels[i];
         const std::string& nodeName = slave.channelNodeIds[i];
-        // Einheit steht in der Beschreibung der Variable
+        // The unit goes into the variable's description
         const std::string description =
             channel.unit.empty() ? channel.name : channel.name + " in " + channel.unit;
 
@@ -404,7 +404,7 @@ void OpcUaServer::addSlaveNodes(const SlaveNodes& slave) {
         attr.description = text(description);
         attr.dataType = UA_TYPES[UA_TYPES_DOUBLE].typeId;
         attr.valueRank = UA_VALUERANK_SCALAR;
-        // Für Clients nur lesend (Q-S1); das Gateway schreibt über die Admin-Sitzung
+        // Read-only for clients (Q-S1); the gateway writes through the admin session
         attr.accessLevel = UA_ACCESSLEVELMASK_READ;
         attr.userAccessLevel = UA_ACCESSLEVELMASK_READ;
 
@@ -416,7 +416,7 @@ void OpcUaServer::addSlaveNodes(const SlaveNodes& slave) {
               nodeName);
     }
 
-    // Zustand der Verbindung zum Slave (L-Z1)
+    // State of the connection to the slave (L-Z1)
     UA_VariableAttributes stateAttr = UA_VariableAttributes_default;
     stateAttr.displayName = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"), const_cast<char*>("ConnectionState"));
     stateAttr.description = UA_LOCALIZEDTEXT(const_cast<char*>("en-US"),

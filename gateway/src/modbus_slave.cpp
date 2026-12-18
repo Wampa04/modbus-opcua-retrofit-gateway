@@ -10,7 +10,7 @@ namespace gateway {
 
 namespace {
 
-// libmodbus meldet Exception-Codes des Slaves als errno ab MODBUS_ENOBASE
+// libmodbus reports the slave's exception codes as errno from MODBUS_ENOBASE upward
 bool isModbusException(int error) {
     return error >= EMBXILFUN && error <= EMBXGTAR;
 }
@@ -37,8 +37,8 @@ bool ModbusSlave::ensureConnected() {
         return true;
     }
 
-    // Für jeden Verbindungsaufbau einen frischen Kontext, damit kein Zustand
-    // der alten Verbindung übrig bleibt
+    // A fresh context for every connection attempt so that no state
+    // of the old connection remains
     ctx_.reset(modbus_new_tcp(host_.c_str(), port_));
     if (!ctx_) {
         lastError_ = std::format("modbus_new_tcp: {}", modbus_strerror(errno));
@@ -46,13 +46,13 @@ bool ModbusSlave::ensureConnected() {
     }
     modbus_set_slave(ctx_.get(), unitId_);
 
-    // Eigene, kurze Zeitüberschreitung statt der TCP-Wiederholungen des Betriebssystems (Q-Z1);
-    // libmodbus nutzt sie auch für den Verbindungsaufbau
+    // Own short response timeout instead of the operating system's TCP retransmissions (Q-Z1);
+    // libmodbus also uses it for connecting
     const auto ms = responseTimeout_.count();
     modbus_set_response_timeout(ctx_.get(), static_cast<std::uint32_t>(ms / 1000),
                                 static_cast<std::uint32_t>((ms % 1000) * 1000));
 
-    // Keine automatische Wiederholung in libmodbus; den Neuaufbau steuert diese Klasse (Q-Z2)
+    // No automatic retry in libmodbus; this class controls reconnection (Q-Z2)
     modbus_set_error_recovery(ctx_.get(), MODBUS_ERROR_RECOVERY_NONE);
 
     if (modbus_connect(ctx_.get()) == -1) {
@@ -92,15 +92,15 @@ ReadResult ModbusSlave::readInputRegisters(int firstRegister, std::span<std::uin
 
     const int error = errno;
     if (n == -1 && isModbusException(error)) {
-        // Der Slave hat geantwortet, die Verbindung ist also in Ordnung
+        // The slave answered, so the connection is fine
         lastError_ = std::format("exception: {}", modbus_strerror(error));
         consecutiveFailures_ = 0;
         state_ = SlaveState::Online;
         return ReadResult::Exception;
     }
 
-    // Keine Antwort oder Verbindung verloren: Verbindung schließen statt auf ihr zu
-    // wiederholen, sonst stauen sich die Anfragen im TCP-Puffer (Q-Z2)
+    // No response or connection lost: close the connection instead of retrying on it,
+    // otherwise the requests pile up in the TCP buffer (Q-Z2)
     lastError_ = n == -1 ? std::string(modbus_strerror(error))
                          : std::format("short read: {} of {} registers", n, out.size());
     disconnect();

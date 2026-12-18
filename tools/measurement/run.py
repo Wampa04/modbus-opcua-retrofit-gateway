@@ -1,12 +1,12 @@
-"""Ein Messdurchlauf: startet die Pi-Seite, lässt den Messclient laufen und holt die Dateien.
+"""One measurement run: starts the Pi side, runs the measurement client and fetches the files.
 
-Aufruf (auf dem Desktop-Rechner, im Repository):
+Usage (on the desktop computer, in the repository):
   python tools/measurement/run.py <scenario> <slaves> <run> [--root DIR] [--duration S]
 
-Szenarien und Ablauf: docs/superpowers/specs/2026-12-05-messskript-design.md. Der Durchlauf
-landet in <root>/<scenario>/<NN>slaves/run<k>/; ein vorhandener Ordner bricht ab. Bei reference
-liest der Desktop-Rechner den realen Slave direkt, ohne Pi und ohne Gateway. Exit 0 nur bei
-gültigem Durchlauf.
+Scenarios and procedure: docs/superpowers/specs/2026-12-05-messskript-design.md. The run ends
+up in <root>/<scenario>/<NN>slaves/run<k>/; an existing folder aborts. For reference the
+desktop computer reads the real slave directly, without the Pi and without the gateway. Exit 0
+only for a valid run.
 """
 import argparse
 import json
@@ -24,7 +24,7 @@ from layout import (MEASUREMENTS, OPCUA_URL, PI_HOST, PI_REPO, PI_RUNS, POLL_INT
 PI_RUN = Path(__file__).resolve().parent / "pi_run.sh"
 MEASURE_CLIENT = REPO / "tools" / "measure_client.py"
 OUTAGE_START_S = 60
-MAX_OUTAGE_S = 55  # Puffer von 60 s aus L-Z5 mit etwas Spielraum; längere Ausfälle zählen nicht
+MAX_OUTAGE_S = 55  # 60 s buffer from L-Z5 with some margin; longer outages do not count
 OUTAGE_S = {"reliability-source": 15, "reliability-target": 30}
 OUTAGE_CABLE = {"reliability-source": "the Modbus slave (192.168.0.120)",
                 "reliability-target": "the desktop computer (192.168.0.100)"}
@@ -38,18 +38,18 @@ def needed_sim_ports(slaves: int) -> list[int]:
 
 
 def slave_targets(slaves: int) -> list[str]:
-    """host:port aller Slaves der Konfiguration, für die Prüfung vom Pi aus."""
+    """host:port of all slaves in the configuration, for the check from the Pi."""
     return [f"{SLAVE_HOST}:502"] + [f"{SIM_HOST}:{port}" for port in needed_sim_ports(slaves)]
 
 
 def remote_run_dir(spec: RunSpec, start_utc: str) -> str:
-    """Eigener Ordner je Versuch auf dem Pi, damit Wiederholungen nicht am alten Ordner scheitern."""
+    """Separate folder per attempt on the Pi so that retries do not fail on the old folder."""
     stamp = "".join(c for c in start_utc[:19] if c.isdigit())
     return f"{PI_RUNS}/{spec.rel_dir}_{stamp}"
 
 
 def last_recv_unix(csv: Path):
-    """Empfangszeit des letzten Werts im Client-Log (None, wenn keine Daten)."""
+    """Receive time of the last value in the client log (None if there is no data)."""
     try:
         lines = csv.read_text().splitlines()
         return datetime.fromisoformat(lines[-1].split(",", 1)[0]).timestamp() if len(lines) > 1 else None
@@ -73,7 +73,7 @@ def validity(meta: dict) -> tuple[bool, list[str]]:
     if meta.get("client_exit_code") != 0:
         reasons.append(f"client exit code {meta.get('client_exit_code', 'missing')}")
     if meta["scenario"] in OUTAGE_S:
-        # Ein Ausfalllauf zählt nur, wenn nach dem Stecken wieder Werte beim Client ankommen
+        # An outage run only counts if values reach the client again after plugging the cable back in
         events = {e["what"]: e["t_unix"] for e in meta.get("events", [])}
         last = meta.get("last_client_recv_unix")
         if "unplug" not in events or "plug" not in events:
@@ -96,7 +96,7 @@ def key_values(text: str) -> dict:
 
 
 def pi_run(*args: str) -> subprocess.CompletedProcess:
-    # Das Skript geht über stdin an den Pi, damit dort keine Kopie gepflegt werden muss
+    # The script goes to the Pi via stdin so that no copy has to be maintained there
     with open(PI_RUN, "rb") as script:
         return subprocess.run(["ssh", PI_HOST, "bash", "-s", "--", *args], stdin=script,
                               capture_output=True, text=True, timeout=60)
@@ -127,7 +127,7 @@ def check_clean_worktree():
 
 
 def outage_prompts(scenario: str, events: list):
-    """Fordert nach OUTAGE_START_S zum Ziehen und nach OUTAGE_S zum Stecken auf (Uhr des Desktop-Rechners)."""
+    """Prompts to unplug after OUTAGE_START_S and to plug back in after OUTAGE_S (desktop computer clock)."""
     time.sleep(OUTAGE_START_S)
     input(f"\a\n>>> UNPLUG the cable of {OUTAGE_CABLE[scenario]} now, then press Enter ")
     events.append({"what": "unplug", "t_unix": time.time()})
@@ -166,7 +166,7 @@ def gateway_run(spec: RunSpec, run_dir: Path, duration: float, meta: dict):
 
 
 def reference_run(run_dir: Path):
-    """Liest den realen Slave direkt vom Desktop-Rechner: ROUNDS Abfragen im Abfragetakt."""
+    """Reads the real slave directly from the desktop computer: ROUNDS polls at the poll interval."""
     from pymodbus.client import ModbusTcpClient
 
     client = ModbusTcpClient(SLAVE_HOST, port=502, timeout=1)
@@ -181,7 +181,7 @@ def reference_run(run_dir: Path):
             t0 = time.perf_counter_ns()
             try:
                 ok = not client.read_input_registers(0, count=8).isError()
-            except Exception:  # Zeitüberschreitung oder Verbindungsfehler zählt als Fehlversuch
+            except Exception:  # a timeout or connection error counts as a failed attempt
                 ok = False
             rows.append(f"{sent:.6f},{(time.perf_counter_ns() - t0) / 1e6:.3f},{int(ok)}")
             time.sleep(max(0.0, next_poll - time.perf_counter()))

@@ -1,7 +1,7 @@
-// Prüft die Umrechnung mit Werten aus dem Steckbrief und vom Modbus-Slave.
-// Ohne Test-Framework: jeder Fehlschlag wird ausgegeben, der Exit-Code zählt.
-// Die Kanäle entsprechen der Registerbelegung in config/gateway.toml; die Datei selbst
-// prüft config_test.
+// Checks the conversion with values from the datasheet and from the Modbus slave.
+// No test framework: every failure is printed, the exit code is what counts.
+// The channels match the register map in config/gateway.toml; the file itself
+// is checked by config_test.
 
 #include "decoder.hpp"
 
@@ -59,7 +59,7 @@ void expectNoValue(std::string_view name, std::optional<double> actual) {
 int main() {
     using gateway::decode;
 
-    // Eine Zeile vom Modbus-Slave (16. November 2026)
+    // One line from the Modbus slave (16 November 2026)
     const std::array<std::uint16_t, 8> regs{161, 0, 164, 2456, 1006, 65530, 214, 5};
     expectValue("counter", decode(channel("counter"), regs), 161);
     expectValue("runtime", decode(channel("runtime"), regs), 164);
@@ -69,22 +69,22 @@ int main() {
     expectValue("accel_z", decode(channel("accel_z"), regs), 214);
     expectValue("vibration", decode(channel("vibration"), regs), 5);
 
-    // Steckbrief: 65529 ist -7 mg
+    // Datasheet: 65529 is -7 mg
     const std::array<std::uint16_t, 8> negative{0, 0, 0, 0, 0, 65529, 0, 0};
     expectValue("accel_y -7", decode(channel("accel_y"), negative), -7);
 
-    // 32-Bit-Laufzeit über die Wortgrenze: 0x0001'0002 = 65538 s
+    // 32-bit runtime across the word boundary: 0x0001'0002 = 65538 s
     const std::array<std::uint16_t, 8> big{0, 1, 2, 0, 0, 0, 0, 0};
     expectValue("runtime 32 bit", decode(channel("runtime"), big), 65538);
 
-    // 0x8000 bei Sensoren = kein Wert, beim Zähler ein gültiger Wert (32768)
+    // 0x8000 for sensors = no value, for the counter a valid value (32768)
     const std::array<std::uint16_t, 8> marker{0x8000, 0, 0, 0x8000, 0x8000, 0, 0, 0x8000};
     expectValue("counter 0x8000", decode(channel("counter"), marker), 32768);
     expectNoValue("temperature 0x8000", decode(channel("temperature"), marker));
     expectNoValue("accel_x 0x8000", decode(channel("accel_x"), marker));
     expectNoValue("vibration 0x8000", decode(channel("vibration"), marker));
 
-    // Zu kurzer Block: kein Wert statt Lesen über das Ende hinaus
+    // Block too short: no value instead of reading past the end
     const std::array<std::uint16_t, 2> shortBlock{1, 2};
     expectNoValue("short block", decode(channel("runtime"), shortBlock));
 

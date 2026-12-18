@@ -1,6 +1,6 @@
-"""Alle Messreihen messen und danach auswerten: ruft series.py, dann analyse.py.
+"""Measure all measurement series and then analyse them: calls series.py, then analyse.py.
 
-Aufruf (auf dem Desktop-Rechner, im Repository):
+Usage (on the desktop computer, in the repository):
   python tools/measurement/measure_all.py [--scenario NAME ...] [--root DIR]
 """
 import argparse

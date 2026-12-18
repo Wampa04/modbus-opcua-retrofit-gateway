@@ -1,9 +1,9 @@
-"""Liest Modbus- und OPC-UA-Ereignisse mit tshark aus einem Mitschnitt am Pi (Uhr des Pi).
+"""Reads Modbus and OPC UA events with tshark from a capture on the Pi (Pi clock).
 
-Alle Zeiten sind Unix-Sekunden. tshark läuft mit TZ=UTC0, damit absolute Zeitstempel aus dem
-OPC-UA-Inhalt (Source Timestamp) in UTC ausgegeben werden. Feldnamen geprüft mit
-`tshark -G fields`; die simulierten Slaves (5020 bis 5038) und OPC UA (4840) werden per
-Decode-As zugeordnet.
+All times are Unix seconds. tshark runs with TZ=UTC0 so that absolute timestamps from the
+OPC UA payload (source timestamp) are printed in UTC. Field names checked with
+`tshark -G fields`; the simulated slaves (5020 to 5038) and OPC UA (4840) are mapped via
+Decode-As.
 """
 import os
 import re
@@ -30,7 +30,7 @@ def slave_of_port(port: int) -> str:
 
 
 def parse_time(text: str) -> float:
-    """Absoluter Zeitstempel aus tshark (UTC, je nach Version US-Format oder ISO 8601) als Unix-Sekunden."""
+    """Absolute timestamp from tshark (UTC, US format or ISO 8601 depending on the version) as Unix seconds."""
     for pattern in TIME_PATTERNS:
         match = pattern.search(text)
         if match:
@@ -52,7 +52,7 @@ def tshark(pcap: Path, display_filter: str, *fields: str) -> list[list[str]]:
 
 
 def pair_modbus(rows) -> list[tuple[str, float, float]]:
-    """Paart Anfragen und Antworten über (Slave-Port, Client-Port, Transaction ID)."""
+    """Pairs requests and responses by (slave port, client port, transaction ID)."""
     open_requests, exchanges = {}, []
     for t, src, dst, trans_id in rows:
         if dst in SLAVE_PORTS:
@@ -81,7 +81,7 @@ def opcua_messages(pcap: Path) -> list[tuple[float, list[float]]]:
 
 
 def modbus_syn_acks(pcap: Path) -> list[float]:
-    """Zeitpunkte, zu denen der reale Slave einen Verbindungsaufbau annimmt (SYN/ACK von Port 502)."""
+    """Times at which the real slave accepts a connection (SYN/ACK from port 502)."""
     rows = tshark(pcap, "tcp.srcport==502 && tcp.flags.syn==1 && tcp.flags.ack==1", "frame.time_epoch")
     return sorted(float(r[0]) for r in rows)
 

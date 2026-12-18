@@ -1,7 +1,7 @@
-// Prüft das Einlesen der Konfiguration: die mitgelieferten Dateien in config/
-// (gateway.toml und die Messkonfigurationen scale_*.toml), typische Fehler, die mit Zeile
-// und Schlüssel gemeldet werden müssen, und die Benutzerdatei der Absicherung.
-// Ohne Test-Framework: jeder Fehlschlag wird ausgegeben, der Exit-Code zählt.
+// Checks reading the configuration: the files shipped in config/ (gateway.toml and the
+// measurement configs scale_*.toml), typical errors that must be reported with line
+// and key, and the users file of the security setup.
+// No test framework: every failure is printed, the exit code is what counts.
 
 #include "config.hpp"
 
@@ -26,7 +26,7 @@ void check(bool ok, std::string_view what) {
     }
 }
 
-// Gültiger Kern für die Fehlerfälle: ein Slave mit einem Kanal
+// Valid core for the error cases: one slave with one channel
 constexpr std::string_view kValid = R"(
 [opcua]
 port = 4840
@@ -75,7 +75,7 @@ std::string replaced(std::string_view from, std::string_view to) {
     return text;
 }
 
-// Erwartet einen ConfigError, dessen Meldung expected enthält
+// Expects a ConfigError whose message contains expected
 void expectError(std::string_view what, const std::string& text, std::string_view expected) {
     try {
         gateway::parseConfig(text, "test.toml");
@@ -127,8 +127,8 @@ void testShippedConfig() {
           "shipped: runtime channel");
 }
 
-// Messkonfigurationen: realer Slave zuerst, dann Sim01, Sim02, ... auf aufsteigenden Ports;
-// alle mit dem Abfragetakt der Messreihen (100 ms, Zeitüberschreitung 50 ms)
+// Measurement configs: real slave first, then Sim01, Sim02, ... on ascending ports;
+// all with the poll settings of the measurement series (100 ms, response timeout 50 ms)
 void testScaleConfigs() {
     const std::filesystem::path dir = std::filesystem::path{GATEWAY_DEFAULT_CONFIG}.parent_path();
     const auto shipped = gateway::loadConfig(GATEWAY_DEFAULT_CONFIG);
@@ -170,7 +170,7 @@ void testScaleConfigs() {
     }
 }
 
-// Zweiter Slave für den gültigen Kern, Name als Platzhalter
+// Second slave for the valid core, with the name as a placeholder
 std::string secondSlave(std::string_view name) {
     const auto begin = kValid.find("[[slave]]");
     std::string text{kValid.substr(begin, kValid.find("\n[opcua.security]") - begin)};
@@ -178,7 +178,7 @@ std::string secondSlave(std::string_view name) {
     return text;
 }
 
-// Pfade in [opcua.security]: relativ zum Ordner der Datei, absolut unverändert, ~/ im Home
+// Paths in [opcua.security]: relative to the file's folder, absolute unchanged, ~/ in home
 void testSecurityPaths() {
     const auto config = gateway::parseConfig(kValid, "test.toml", "/base/config");
     const auto& sec = config.opcua.security;
@@ -190,7 +190,7 @@ void testSecurityPaths() {
     check(!sec.allowUnencrypted, "security: allow_unencrypted");
 }
 
-// Schreibt eine Datei mit den angegebenen Rechten in den Testordner
+// Writes a file with the given permissions into the test folder
 std::filesystem::path writeFile(const std::filesystem::path& dir, std::string_view name,
                                 std::string_view text, std::filesystem::perms perms) {
     const auto path = dir / name;
@@ -280,7 +280,7 @@ int main() {
         std::println(stderr, "FAIL scale configs: {}", e.what());
     }
 
-    // Zwei Slaves in einer Datei
+    // Two slaves in one file
     try {
         const auto config =
             gateway::parseConfig(std::string{kValid} + secondSlave("S2"), "test.toml");
@@ -292,7 +292,7 @@ int main() {
     expectError("duplicate slave", std::string{kValid} + secondSlave("S1"),
                 "slave[1].name: 'S1' is used twice");
 
-    // Der gültige Kern selbst
+    // The valid core itself
     try {
         const auto config = gateway::parseConfig(kValid, "test.toml");
         check(config.slaves.front().channels.front().type == gateway::RegisterType::UInt32Be,

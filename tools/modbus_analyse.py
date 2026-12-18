@@ -1,8 +1,8 @@
-"""Mitschnitt-Szenarien für die Protokollanalyse von Modbus TCP.
+"""Capture scenarios for the protocol analysis of Modbus TCP.
 
-Aufruf: python modbus_analyse.py <szenario>
-Szenarien: polling, write, exception, cable
-Während des Laufs zeichnet Wireshark auf dem Desktop-Rechner auf.
+Usage: python modbus_analyse.py <scenario>
+Scenarios: polling, write, exception, cable
+Wireshark records on the desktop computer while it runs.
 """
 import sys
 import time
@@ -14,7 +14,7 @@ PORT = 502
 
 
 def polling(client):
-    # Normales Polling: alle Input Register 0 bis 7, zehnmal im Sekundentakt
+    # Normal polling: all input registers 0 to 7, ten times at one-second intervals
     for i in range(10):
         rr = client.read_input_registers(0, count=8)
         print(f"poll {i + 1}: {rr if rr.isError() else rr.registers}")
@@ -22,7 +22,7 @@ def polling(client):
 
 
 def write(client):
-    # Schreiben auf Holding Register 0 (FC 06), danach zur Kontrolle lesen (FC 03)
+    # Write to holding register 0 (FC 06), then read back to check (FC 03)
     wr = client.write_register(0, 1234)
     print(f"write: {wr}")
     time.sleep(1)
@@ -31,13 +31,13 @@ def write(client):
 
 
 def exception(client):
-    # Fehlerfall: Input Register 100 gibt es nicht, erwartet wird eine Exception-Antwort
+    # Error case: input register 100 does not exist, an exception response is expected
     rr = client.read_input_registers(100, count=1)
     print(f"exception test: {rr}")
 
 
 def cable(client):
-    # 60 s Polling; währenddessen das Kabel am WT32 für etwa 5 s ziehen
+    # 60 s of polling; meanwhile pull the cable at the WT32 for about 5 s
     print("polling for 60 s, pull the cable at the WT32 for about 5 s")
     start = time.time()
     while time.time() - start < 60:

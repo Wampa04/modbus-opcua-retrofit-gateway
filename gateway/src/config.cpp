@@ -17,16 +17,16 @@ namespace gateway {
 
 namespace {
 
-// Höchstzahl an Input Registern in einer Anfrage mit Funktionscode 04
+// Maximum number of input registers in one request with function code 04
 constexpr std::int64_t kMaxRegistersPerRequest = 125;
 
-// Liest eine Tabelle der Datei und erzeugt Fehlermeldungen mit Zeile und Schlüsselpfad
+// Reads a table of the file and produces error messages with line and key path
 class TableReader {
 public:
     TableReader(const toml::table& table, std::string path, std::string_view source)
         : table_(table), path_(std::move(path)), source_(source) {}
 
-    // Reader für eine untergeordnete Tabelle, z. B. slave[0].channel[2]
+    // Reader for a nested table, e.g. slave[0].channel[2]
     [[nodiscard]] TableReader child(const toml::table& table, std::string_view name) const {
         return TableReader{table, pathOf(name), source_};
     }
@@ -41,7 +41,7 @@ public:
         return path_.empty() ? std::string{key} : std::format("{}.{}", path_, key);
     }
 
-    // Unbekannte Schlüssel (etwa Tippfehler) sind ein Fehler, statt still übergangen zu werden
+    // Unknown keys (such as typos) are an error instead of being silently ignored
     void rejectUnknownKeys(std::initializer_list<std::string_view> known) const {
         for (auto&& [key, value] : table_) {
             if (std::ranges::find(known, key.str()) == known.end()) {
@@ -70,7 +70,7 @@ public:
         return value;
     }
 
-    // Ganzzahl oder Gleitkommazahl, z. B. scale = 1 oder scale = 0.01
+    // Integer or floating-point number, e.g. scale = 1 or scale = 0.01
     [[nodiscard]] double number(std::string_view key) const {
         const toml::node& node = require(key);
         if (node.is_integer()) {
@@ -90,8 +90,8 @@ public:
         return node.as_string()->get();
     }
 
-    // Name für den OPC-UA-Adressraum: nicht leer, nur Buchstaben, Ziffern, '_' und '-',
-    // weil die NodeIds aus den Namen mit '.' zusammengesetzt werden
+    // Name for the OPC UA address space: non-empty, only letters, digits, '_' and '-',
+    // because the NodeIds are built from the names joined with '.'
     [[nodiscard]] std::string name(std::string_view key) const {
         std::string value = string(key);
         const bool valid = !value.empty() && std::ranges::all_of(value, [](unsigned char c) {
@@ -114,7 +114,7 @@ public:
         return node.as_boolean()->get();
     }
 
-    // Ein Array aus Tabellen ([[key]]) mit mindestens einem Eintrag
+    // An array of tables ([[key]]) with at least one entry
     [[nodiscard]] const toml::array& tables(std::string_view key) const {
         const toml::node& node = require(key);
         const toml::array* array = node.as_array();
@@ -124,7 +124,7 @@ public:
         return *array;
     }
 
-    // Eine Tabelle ([key])
+    // A table ([key])
     [[nodiscard]] const toml::table& table(std::string_view key) const {
         const toml::node& node = require(key);
         if (!node.is_table()) {
@@ -162,7 +162,7 @@ Channel parseChannel(const TableReader& reader, int registerCount) {
     channel.name = reader.name("name");
     channel.unit = reader.string("unit");
     channel.type = parseType(reader);
-    // Der Kanal muss ganz im gelesenen Block liegen
+    // The channel must lie entirely within the block read
     const int lastOffset = registerCount - registerWidth(channel.type);
     if (lastOffset < 0) {
         reader.fail(reader.require("type"), "type",
@@ -194,8 +194,8 @@ SlaveConfig parseSlave(const TableReader& reader) {
     slave.unitId = static_cast<int>(reader.integer("unit_id", 0, 247));
     slave.pollInterval =
         std::chrono::milliseconds{reader.integer("poll_interval_ms", 2, 3'600'000)};
-    // Die Zeitüberschreitung muss kürzer als der Takt sein, sonst fällt ein Ausfall
-    // nicht im selben Zyklus auf (Q-Z1)
+    // The response timeout must be shorter than the poll interval, otherwise a failure
+    // is not noticed in the same cycle (Q-Z1)
     slave.responseTimeout = std::chrono::milliseconds{
         reader.integer("response_timeout_ms", 1, slave.pollInterval.count() - 1)};
     slave.failuresUntilOffline =
@@ -220,8 +220,8 @@ SlaveConfig parseSlave(const TableReader& reader) {
     return slave;
 }
 
-// Pfad aus der Datei: "~/" am Anfang steht für das Home-Verzeichnis, ein relativer Pfad
-// beginnt beim Ordner der Konfigurationsdatei
+// Path from the file: a leading "~/" stands for the home directory, a relative path
+// starts at the folder of the config file
 std::filesystem::path resolvePath(const TableReader& reader, std::string_view key,
                                   const std::filesystem::path& baseDir) {
     const std::string value = reader.string(key);

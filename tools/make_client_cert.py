@@ -1,14 +1,14 @@
-"""Legt Zertifikat und Schlüssel für den Messclient an (auf dem Desktop-Rechner ausführen).
+"""Creates the certificate and key for the measurement client (run on the desktop computer).
 
-Aufruf: python make_client_cert.py [--dir ~/gateway-client]
+Usage: python make_client_cert.py [--dir ~/gateway-client]
 
-Schreibt in den Zielordner, außerhalb des Repositorys:
-  client_cert.der   selbst signiertes Zertifikat (RSA 2048, SHA-256, 5 Jahre) mit der
-                    ApplicationUri des Messclients im SAN (muss zu measure_client.py passen)
-  client_key.pem    privater Schlüssel dazu
+Writes into the target folder, outside the repository:
+  client_cert.der   self-signed certificate (RSA 2048, SHA-256, 5 years) with the
+                    measurement client's ApplicationUri in the SAN (must match measure_client.py)
+  client_key.pem    its private key
 
-Das Zertifikat muss danach auf dem Pi in ~/gateway-pki/trusted/ liegen, sonst weist das
-Gateway den Client mit BadSecurityChecksFailed ab. Vorhandene Dateien werden nicht überschrieben.
+Afterwards the certificate must be placed on the Pi in ~/gateway-pki/trusted/, otherwise the
+gateway rejects the client with BadSecurityChecksFailed. Existing files are not overwritten.
 """
 import argparse
 import datetime
@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-# Muss mit APPLICATION_URI in measure_client.py übereinstimmen
+# Must match APPLICATION_URI in measure_client.py
 APPLICATION_URI = "urn:ba-retrofit-gateway:measure-client"
 
 

@@ -1,4 +1,4 @@
-"""Tests für die Kennzahlen in analyse.py (synthetische Daten, keine Mitschnitte)."""
+"""Tests for the metrics in analyse.py (synthetic data, no captures)."""
 import json
 from datetime import datetime, timezone
 import sys
@@ -28,11 +28,11 @@ class MetricsTest(unittest.TestCase):
 
     def test_exact_uses_slave_and_timestamp(self):
         exchanges = [("ModbusSlave", T0, T0 + 0.002), ("Sim01", T0 + 0.001, T0 + 0.004)]
-        stamp = T0 + 0.005  # beide Slaves haben zufällig denselben Quell-Zeitstempel
+        stamp = T0 + 0.005  # both slaves happen to have the same source timestamp
         messages = [(T0 + 0.006, [stamp]), (T0 + 0.008, [stamp])]
         client_rows = [("ModbusSlave", stamp), ("Sim01", stamp)]
         latencies = exact_latencies(exchanges, messages, client_rows)
-        # Mehrdeutiger Zeitstempel: nur der Slave, dessen Antwort direkt davor liegt, bekommt ihn
+        # Ambiguous timestamp: only the slave whose response lies directly before it gets it
         self.assertAlmostEqual(latencies[("Sim01", T0 + 0.004)], 0.004, places=5)
         self.assertNotIn(("ModbusSlave", T0 + 0.002), latencies)
 
@@ -44,13 +44,13 @@ class MetricsTest(unittest.TestCase):
         self.assertAlmostEqual(latencies[("ModbusSlave", T0 + 0.002)], 0.006, places=5)
 
     def test_exact_tolerates_microsecond_rounding(self):
-        # client.csv hat Mikrosekunden, der Mitschnitt 100 ns
+        # client.csv has microseconds, the capture 100 ns
         exchanges = [("ModbusSlave", T0, T0 + 0.002)]
         latencies = exact_latencies(exchanges, [(T0 + 0.004, [T0 + 0.0021004])], [("ModbusSlave", T0 + 0.002100)])
         self.assertIn(("ModbusSlave", T0 + 0.002), latencies)
 
     def test_exact_ignores_stamps_without_own_response(self):
-        # Werte aus Runden nach dem ausgewerteten Bereich dürfen nicht der letzten Antwort zugeschlagen werden
+        # Values from rounds after the analysed range must not be attributed to the last response
         exchanges = [("ModbusSlave", T0, T0 + 0.002)]
         stamp = T0 + 10.0021
         latencies = exact_latencies(exchanges, [(T0 + 10.005, [stamp])], [("ModbusSlave", stamp)])
@@ -82,13 +82,13 @@ class MetricsTest(unittest.TestCase):
         self.assertAlmostEqual(stats["rss_max_mb"], 4400 / 1024)
 
     def test_reliability_source(self):
-        # (slave, variable, status, source_ts, value, server_ts); Ausfall nach dem Wert von T0 + 10.0
+        # (slave, variable, status, source_ts, value, server_ts); outage after the value at T0 + 10.0
         last = T0 + 10.0
         rows = [("ModbusSlave", "counter", "Good", T0 + 9.9, 1, T0 + 9.9), ("ModbusSlave", "counter", "Good", last, 1, last),
                 ("ModbusSlave", "counter", "UncertainLastUsableValue", last, 1, T0 + 10.15),
                 ("ModbusSlave", "counter", "BadNoCommunication", last, None, T0 + 10.35),
                 ("ModbusSlave", "counter", "Good", T0 + 25.1036, 16, T0 + 25.1037)]
-        syn_acks = [T0 + 1.0, T0 + 25.1]  # erste Verbindung beim Start, zweite nach dem Ausfall
+        syn_acks = [T0 + 1.0, T0 + 25.1]  # first connection at startup, second after the outage
         result = reliability_source(rows, syn_acks)
         self.assertEqual((result["detect_cycles"], result["recover_cycles"]), (3, 0))
         self.assertAlmostEqual(result["detect_ms"], 350, places=3)
@@ -102,14 +102,14 @@ class MetricsTest(unittest.TestCase):
     def test_value_gaps(self):
         good = [("S", "counter", "Good", T0 + i * 0.1, 1, T0 + i * 0.1) for i in range(10)]
         self.assertEqual(value_gaps(good), {"marked_missing": 0, "unmarked_missing": 0, "duplicates": 0})
-        # Zwei Werte fehlen ohne Kennzeichnung, ein Wert doppelt
+        # Two values missing without marking, one value duplicated
         lost = good[:3] + good[5:] + [good[-1]]
         self.assertEqual(value_gaps(lost), {"marked_missing": 0, "unmarked_missing": 2, "duplicates": 1})
-        # Dieselbe Lücke mit Uncertain dazwischen ist gekennzeichnet
+        # The same gap with Uncertain in between is marked
         marked = good[:3] + [("S", "counter", "UncertainLastUsableValue", T0 + 0.2, 1, T0 + 0.35)] + good[5:]
         self.assertEqual(value_gaps(marked)["marked_missing"], 2)
         self.assertEqual(value_gaps(marked)["unmarked_missing"], 0)
-        # ConnectionState zählt nicht
+        # ConnectionState does not count
         state = [("S", "ConnectionState", "Good", T0, 1, T0), ("S", "ConnectionState", "Good", T0 + 1, 1, T0 + 1)]
         self.assertEqual(value_gaps(state)["unmarked_missing"], 0)
 
@@ -135,8 +135,8 @@ class MetricsTest(unittest.TestCase):
             self.assertIn("client exit code 1", (results / "invalid_runs.csv").read_text())
 
     def test_analyse_gateway_runs(self):
-        # extract wird durch synthetische Daten ersetzt: 3.200 Runden, Antwort 2 ms nach der Anfrage,
-        # Nachricht 3 ms nach der Antwort
+        # extract is replaced by synthetic data: 3,200 rounds, response 2 ms after the request,
+        # message 3 ms after the response
         import types
         polls = [T0 + i * 0.1 for i in range(3200)]
         fake = types.SimpleNamespace(

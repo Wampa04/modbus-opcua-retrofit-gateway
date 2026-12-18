@@ -1,57 +1,57 @@
-# Konfiguration des Retrofit-Gateways
+# Configuration of the retrofit gateway
 #
-# Das Gateway liest diese Datei beim Start. Ohne Argument nimmt es diese Datei im
-# Quellordner, sonst den Pfad aus dem ersten Argument: ./gateway <datei.toml>
-# Alle Schlüssel sind Pflicht; unbekannte Schlüssel gelten als Fehler.
+# The gateway reads this file at startup. Without an argument it uses this file in the
+# source folder, otherwise the path from the first argument: ./gateway <file.toml>
+# All keys are required; unknown keys are an error.
 
 [opcua]
-port = 4840                    # Standardport für OPC UA
-# Untergrenze für das Sendeintervall der Abonnements in ms. OPC UA verschickt Meldungen nur in
-# diesem Takt; es begrenzt die Latenz nach unten (L-P1). Messreihen mit 5 ms.
+port = 4840                    # default port for OPC UA
+# Lower bound for the publishing interval of subscriptions in ms. OPC UA sends notifications only
+# at this rate; it sets the floor for latency (L-P1). Measurement series use 5 ms.
 min_publishing_interval_ms = 5
-# Obergrenze für die Warteschlange je überwachter Variable. Holt ein Client keine Meldungen ab,
-# puffert das Gateway so viele Werte je Variable; 600 reichen bei 100 ms Abfragetakt für 60 s
-# (L-Z5). open62541 begrenzt sonst auf 100.
+# Upper bound for the queue per monitored variable. If a client does not fetch notifications,
+# the gateway buffers this many values per variable; 600 cover 60 s at a 100 ms poll interval
+# (L-Z5). Otherwise open62541 limits it to 100.
 max_queue_size = 600
 
-# Absicherung (festgelegt am 29. November 2026). Die Dateien liegen außerhalb des Repositorys und
-# werden mit tools/make_server_cert.sh angelegt. "~/" steht für das Home-Verzeichnis, ein
-# relativer Pfad beginnt beim Ordner dieser Datei.
+# Security (decided on 29 November 2026). The files live outside the repository and are
+# created with tools/make_server_cert.sh. "~/" stands for the home directory, a relative
+# path starts at the folder of this file.
 [opcua.security]
 certificate = "~/gateway-pki/own/server_cert.der"
-private_key = "~/gateway-pki/own/server_key.der"      # nur für den Besitzer lesbar (chmod 600)
-# Zertifikate der zugelassenen Clients (DER oder PEM), etwa UaExpert und der Messclient. Der Ordner
-# wird bei jeder Verbindung neu gelesen; jede Datei darin muss ein Zertifikat sein.
+private_key = "~/gateway-pki/own/server_key.der"      # readable by the owner only (chmod 600)
+# Certificates of the trusted clients (DER or PEM), e.g. UaExpert and the measurement client. The
+# folder is reread on every connection; every file in it must be a certificate.
 trusted_clients = "~/gateway-pki/trusted"
-users = "~/gateway-pki/users.toml"                     # [[user]] mit name und password, chmod 600
-# true: zusätzlicher Endpunkt ohne Signatur und Verschlüsselung, nur für die Messung des
-# Overheads der Verschlüsselung (L-S4)
+users = "~/gateway-pki/users.toml"                     # [[user]] with name and password, chmod 600
+# true: additional endpoint without signing and encryption, only for measuring the
+# encryption overhead (L-S4)
 allow_unencrypted = false
 
 [log]
-values = true                  # jede gelesene Wertezeile ausgeben; für Messläufe false
+values = true                  # print every value line read; false for measurement runs
 
-# Ein [[slave]]-Block je Modbus-TCP-Slave
+# One [[slave]] block per Modbus TCP slave
 [[slave]]
-name = "ModbusSlave"           # Objekt im OPC-UA-Adressraum: Buchstaben, Ziffern, '_' oder '-'
+name = "ModbusSlave"           # object in the OPC UA address space: letters, digits, '_' or '-'
 host = "192.168.0.120"
 port = 502
 unit_id = 1
-poll_interval_ms = 1000        # Abfragetakt
-response_timeout_ms = 500      # kürzer als der Takt, damit ein Ausfall im selben Zyklus auffällt
-failures_until_offline = 3     # ausbleibende Antworten in Folge, bis der Slave als ausgefallen gilt
-first_register = 0             # Input Register 0 bis 7, gelesen in einer Anfrage (FC 04)
+poll_interval_ms = 1000        # poll interval
+response_timeout_ms = 500      # shorter than the interval so that a failure is noticed in the same cycle
+failures_until_offline = 3     # consecutive missing responses until the slave counts as offline
+first_register = 0             # input registers 0 to 7, read in one request (FC 04)
 register_count = 8
 
-# Registerbelegung (05_Hardware_und_Messaufbau.md, Stand 17. Oktober 2026)
-#   offset           Index des (ersten) Registers im gelesenen Block
-#   type             uint16 | int16 (Zweierkomplement) | uint32_be (zwei Register, oberes Wort zuerst)
-#   scale            physikalischer Wert = Rohwert * scale
-#   decimals         Nachkommastellen, auf die gerundet wird
-#   no_value_marker  true: 0x8000 bedeutet „Sensor liefert keinen Wert“
+# Register map (05_Hardware_und_Messaufbau.md, as of 17 October 2026)
+#   offset           index of the (first) register in the block read
+#   type             uint16 | int16 (two's complement) | uint32_be (two registers, high word first)
+#   scale            physical value = raw value * scale
+#   decimals         decimal places to round to
+#   no_value_marker  true: 0x8000 means "sensor delivers no value"
 
   [[slave.channel]]
-  name = "counter"             # steigt jede Sekunde um 1
+  name = "counter"             # increases by 1 every second
   unit = ""
   offset = 0
   type = "uint16"
@@ -69,7 +69,7 @@ register_count = 8
   no_value_marker = false
 
   [[slave.channel]]
-  name = "temperature"         # DS18B20, Register in 1/100 °C
+  name = "temperature"         # DS18B20, register in 1/100 °C
   unit = "°C"
   offset = 3
   type = "int16"
@@ -78,7 +78,7 @@ register_count = 8
   no_value_marker = true
 
   [[slave.channel]]
-  name = "accel_x"             # MPU-6050, Messbereich ±2 g
+  name = "accel_x"             # MPU-6050, range ±2 g
   unit = "mg"
   offset = 4
   type = "int16"
@@ -105,7 +105,7 @@ register_count = 8
   no_value_marker = true
 
   [[slave.channel]]
-  name = "vibration"           # Effektivwert über 1 s, Schwerkraft herausgerechnet
+  name = "vibration"           # RMS over 1 s, gravity removed
   unit = "mg"
   offset = 7
   type = "uint16"

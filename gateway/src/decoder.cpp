@@ -23,15 +23,15 @@ std::optional<double> decode(const Channel& channel, std::span<const std::uint16
             raw = first;
             break;
         case RegisterType::Int16:
-            // Zweierkomplement: 65529 wird zu -7
+            // Two's complement: 65529 becomes -7
             raw = std::bit_cast<std::int16_t>(first);
             break;
         case RegisterType::UInt32Be:
-            // Oberes Wort im ersten, unteres im zweiten Register
+            // High word in the first register, low word in the second
             raw = (static_cast<std::uint32_t>(first) << 16) | regs[offset + 1];
             break;
     }
-    // Auf die Auflösung des Kanals runden, damit z. B. 2456 * 0.01 genau als 24.56 erscheint
+    // Round to the channel's resolution so that e.g. 2456 * 0.01 appears exactly as 24.56
     const double factor = std::pow(10.0, channel.decimals);
     return std::round(raw * channel.scale * factor) / factor;
 }

@@ -1,5 +1,5 @@
-// Letzter gelesener Registerstand eines Slaves mit Zeitpunkt und Qualität.
-// Der Abfrage-Thread schreibt, der OPC-UA-Server liest; ein Mutex trennt beide.
+// Last register values read from a slave, with timestamp and quality.
+// The polling thread writes, the OPC UA server reads; a mutex separates the two.
 #pragma once
 
 #include <cstdint>
@@ -10,16 +10,16 @@
 namespace gateway {
 
 enum class SampleQuality {
-    WaitingForData,  // noch keine Antwort seit dem Start
-    Good,            // letzte Abfrage beantwortet
-    LastUsable,      // letzte Abfrage ohne Antwort, Slave noch nicht als ausgefallen erkannt
-    NoCommunication, // Slave als ausgefallen erkannt (L-Z5)
-    DeviceError,     // Slave antwortet mit Exception-Code
+    WaitingForData,  // no response yet since startup
+    Good,            // last poll answered
+    LastUsable,      // last poll unanswered, slave not yet detected as offline
+    NoCommunication, // slave detected as offline (L-Z5)
+    DeviceError,     // slave responds with an exception code
 };
 
 struct Sample {
     std::vector<std::uint16_t> regs;
-    std::int64_t sourceTime = 0;  // UA_DateTime der letzten beantworteten Abfrage
+    std::int64_t sourceTime = 0;  // UA_DateTime of the last answered poll
     SampleQuality quality = SampleQuality::WaitingForData;
 };
 
@@ -32,11 +32,11 @@ public:
         sample_.quality = SampleQuality::Good;
     }
 
-    // Behält die letzten Registerwerte und ihren Zeitstempel, ändert nur die Qualität
+    // Keeps the last register values and their timestamp, changes only the quality
     void storeQuality(SampleQuality quality) {
         std::scoped_lock lock{mutex_};
         if (sample_.quality == SampleQuality::WaitingForData && quality == SampleQuality::LastUsable) {
-            return;  // ohne je einen Wert gelesen zu haben, gibt es keinen letzten brauchbaren
+            return;  // without ever having read a value, there is no last usable one
         }
         sample_.quality = quality;
     }

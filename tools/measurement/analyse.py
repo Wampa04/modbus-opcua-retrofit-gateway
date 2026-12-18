@@ -1,12 +1,12 @@
-"""Auswertung der Messreihen, nur auswerten: liest measurements/, schreibt Tabellen nach measurements/results/.
+"""Analysis of the measurement series, analysis only: reads measurements/, writes tables to measurements/results/.
 
-Aufruf (auf dem Desktop-Rechner, braucht weder Pi noch Netz, aber tshark):
+Usage (on the desktop computer, needs neither the Pi nor the network, but tshark):
   python tools/measurement/analyse.py [--root DIR]
 
-Festlegungen: docs/superpowers/specs/2026-12-05-messskript-design.md. Zeiten in s (Uhr des Pi),
-Tabellen in ms. Gateway-Latenz: Modbus-Antwort am Pi bis zur OPC-UA-Nachricht mit dem letzten
-Wert dieser Antwort (exact, nur ohne Verschlüsselung) bzw. bis zur ersten Nachricht vom Pi
-danach (approx, Näherung bei Verschlüsselung).
+Decisions: docs/superpowers/specs/2026-12-05-messskript-design.md. Times in s (Pi clock),
+tables in ms. Gateway latency: Modbus response at the Pi until the OPC UA message carrying the
+last value of that response (exact, only without encryption) or until the first message from
+the Pi after it (approx, approximation with encryption).
 """
 import argparse
 import csv
@@ -26,17 +26,17 @@ CLASS_B_S = 0.010
 
 
 def trim(exchanges, start: float) -> list[tuple[str, float, float]]:
-    """Je Slave die Antworten ab Beginn der Aufzeichnung beim Client, ohne die ersten DISCARD, höchstens ROUNDS."""
+    """Per slave the responses from the start of recording at the client, without the first DISCARD, at most ROUNDS."""
     by_slave = defaultdict(list)
     for exchange in sorted(exchanges, key=lambda e: e[2]):
-        # start ist der erste Quell-Zeitstempel beim Client, gesetzt Mikrosekunden nach der Antwort
+        # start is the first source timestamp at the client, set microseconds after the response
         if exchange[2] >= start - 0.001:
             by_slave[exchange[0]].append(exchange)
     return sorted((e for rows in by_slave.values() for e in rows[DISCARD:ROUNDS]), key=lambda e: e[2])
 
 
 def exact_latencies(exchanges, messages, client_rows) -> dict[tuple[str, float], float]:
-    """Zuordnung über (Slave, Source Timestamp); das Gateway setzt den Zeitstempel direkt nach dem Lesen."""
+    """Matching by (slave, source timestamp); the gateway sets the timestamp right after reading."""
     slaves_of_stamp = defaultdict(set)
     for slave, stamp in client_rows:
         slaves_of_stamp[round(stamp * 1e6)].add(slave)
@@ -49,17 +49,17 @@ def exact_latencies(exchanges, messages, client_rows) -> dict[tuple[str, float],
     for t_message, stamps in messages:
         for stamp in stamps:
             micros = round(stamp * 1e6)
-            # client.csv hat Mikrosekunden, der Mitschnitt 100 ns: ±1 µs zulassen
+            # client.csv has microseconds, the capture 100 ns: allow ±1 µs
             slaves = set().union(*(slaves_of_stamp.get(micros + d, set()) for d in (-1, 0, 1)))
             candidates = []
             for slave in slaves:
                 times = responses.get(slave, [])
                 index = bisect_right(times, stamp + 1e-6) - 1
-                # Nur die Antwort direkt vor dem Zeitstempel; Werte aus nicht ausgewerteten Runden fallen weg
+                # Only the response directly before the timestamp; values from rounds not analysed are dropped
                 if index >= 0 and stamp - times[index] < POLL_INTERVAL_S / 2:
                     candidates.append((stamp - times[index], slave, times[index]))
             if candidates:
-                # Teilen sich Slaves den Zeitstempel, gehört er zu der Antwort, die ihm am nächsten vorausgeht
+                # If slaves share the timestamp, it belongs to the response that most closely precedes it
                 _, slave, t_response = min(candidates)
                 key = (slave, t_response)
                 sent[key] = max(sent.get(key, t_message), t_message)
@@ -94,7 +94,7 @@ def summary(latencies_s) -> dict:
 
 
 def resource_stats(rows, clk_tck: int) -> dict:
-    """rows: (t_unix, utime_ticks, stime_ticks, rss_kb) je Sekunde aus resources.csv."""
+    """rows: (t_unix, utime_ticks, stime_ticks, rss_kb) per second from resources.csv."""
     cpu = [((u1 + s1) - (u0 + s0)) / clk_tck / (t1 - t0) * 100
            for (t0, u0, s0, _), (t1, u1, s1, _) in zip(rows, rows[1:]) if t1 > t0]
     rss = [r[3] / 1024 for r in rows]
@@ -106,16 +106,16 @@ RELIABILITY_KEYS = ("outage_pi_s", "detect_ms", "detect_cycles", "recover_ms", "
 
 
 def reliability_source(client_rows_full, syn_acks) -> dict:
-    """Erkennung und Wiederherstellung beim Ausfall des realen Slaves, alles nach der Uhr des Pi.
+    """Detection and recovery when the real slave fails, all by the Pi clock.
 
-    Erkennung: Quell-Zeitstempel des letzten guten Werts bis Server-Zeitstempel von BadNoCommunication
-    (die Meldungen bei Ausfall tragen den Quell-Zeitstempel des letzten guten Werts). Wiederherstellung:
-    erster vom Slave angenommener Verbindungsaufbau nach dem Ausfall (SYN/ACK im Mitschnitt) bis zum
-    Quell-Zeitstempel des ersten guten Werts. Zyklen sind abgerundet, also vollständig vergangene Abfragetakte.
-    Ausfalldauer: letzter guter Wert bis zum ersten angenommenen Verbindungsaufbau; maßgeblich statt der
-    Enter-Drücke, die bei reliability-source run2 nicht zum Ausfall passen.
+    Detection: source timestamp of the last good value until the server timestamp of BadNoCommunication
+    (the notifications during an outage carry the source timestamp of the last good value). Recovery:
+    first connection accepted by the slave after the outage (SYN/ACK in the capture) until the
+    source timestamp of the first good value. Cycles are rounded down, i.e. fully elapsed poll intervals.
+    Outage duration: last good value until the first accepted connection; authoritative instead of the
+    Enter presses, which do not match the outage in reliability-source run2.
     """
-    # Nach Server-Zeitstempel sortiert, weil Uncertain und Bad den Quell-Zeitstempel des letzten Werts behalten
+    # Sorted by server timestamp because Uncertain and Bad keep the source timestamp of the last value
     rows = sorted((r for r in client_rows_full if r[0] == "ModbusSlave" and r[1] == "counter" and r[3] is not None),
                   key=lambda r: r[5] if r[5] is not None else r[3])
     result = dict.fromkeys(RELIABILITY_KEYS)
@@ -138,11 +138,11 @@ def reliability_source(client_rows_full, syn_acks) -> dict:
 
 
 def value_gaps(client_rows_full) -> dict:
-    """Fehlende Werte je Messgröße aus den Quell-Zeitstempeln der Good-Meldungen.
+    """Missing values per quantity from the source timestamps of the Good notifications.
 
-    Liegen zwei aufeinanderfolgende Good-Werte mehr als 1,5 Takte auseinander, fehlen dazwischen Werte;
-    steht dazwischen eine Meldung mit anderem Status, ist die Lücke gekennzeichnet (L-Z5), sonst ist der
-    Wert verloren. ConnectionState zählt nicht mit, weil es auch während eines Ausfalls Good bleibt.
+    If two consecutive Good values are more than 1.5 intervals apart, values are missing in between;
+    if a notification with a different status lies in between, the gap is marked (L-Z5), otherwise the
+    value is lost. ConnectionState is not counted because it stays Good even during an outage.
     """
     series = defaultdict(list)
     for slave, variable, status, source, _, server in client_rows_full:
@@ -169,7 +169,7 @@ def value_gaps(client_rows_full) -> dict:
 
 
 def outage_s(meta: dict) -> float | None:
-    """Dauer zwischen den Enter-Drücken für Ziehen und Stecken (Uhr des Desktop-Rechners, auf Sekunden genau)."""
+    """Time between the Enter presses for unplugging and plugging in (desktop computer clock, to the second)."""
     events = {e["what"]: e["t_unix"] for e in meta.get("events", [])}
     return events["plug"] - events["unplug"] if "plug" in events and "unplug" in events else None
 
@@ -178,7 +178,7 @@ WAIT_BIN_MS = 0.25
 
 
 def read_client(path: Path) -> list[tuple]:
-    """client.csv als (slave, variable, status, source_ts, value, server_ts); beide Zeitstempel nach der Uhr des Pi."""
+    """client.csv as (slave, variable, status, source_ts, value, server_ts); both timestamps by the Pi clock."""
     def stamp(text):
         return datetime.fromisoformat(text).timestamp() if text else None
 
@@ -204,8 +204,8 @@ def write_table(path: Path, header: list[str], rows):
 
 
 def gateway_run(run_dir: Path, meta: dict) -> dict:
-    """Kennzahlen eines Durchlaufs mit Gateway (secure, none, reliability-*)."""
-    import extract  # braucht tshark, nur für Läufe mit Mitschnitt
+    """Metrics of a run with the gateway (secure, none, reliability-*)."""
+    import extract  # needs tshark, only for runs with a capture
 
     pcap = run_dir / "capture.pcap"
     client = read_client(run_dir / "client.csv")
@@ -229,7 +229,7 @@ def analyse(root: Path = MEASUREMENTS) -> Path:
     root = Path(root)
     results = root / "results"
     results.mkdir(exist_ok=True)
-    runs = defaultdict(list)  # (scenario, slaves) -> [(run, meta, Kennzahlen)]
+    runs = defaultdict(list)  # (scenario, slaves) -> [(run, meta, metrics)]
     for spec in matrix(SCENARIOS):
         run_dir = root / spec.rel_dir
         if not is_complete(run_dir):
@@ -247,7 +247,7 @@ def analyse(root: Path = MEASUREMENTS) -> Path:
     notification_rows, reliability_rows, wait_rows = [], [], []
     pooled = {}
     for (scenario, slaves), entries in sorted(runs.items(), key=lambda item: (SCENARIOS.index(item[0][0]), item[0][1])):
-        # Getrennt, weil die simulierten Slaves auf dem Desktop-Rechner viel schneller antworten als der reale
+        # Separate, because the simulated slaves on the desktop computer answer much faster than the real one
         for group in ("real", "simulated"):
             rtt = summary([v for _, _, d in entries for slave, v in d["rtt"] if (slave == "ModbusSlave") == (group == "real")])
             if rtt["n"]:
@@ -289,8 +289,8 @@ def analyse(root: Path = MEASUREMENTS) -> Path:
                     for v in d["exact"].values():
                         bins[int(v * 1e3 // WAIT_BIN_MS)] += 1
                 wait_rows = [[b * WAIT_BIN_MS, bins[b]] for b in sorted(bins)]
-    # Festlegung vom 9. Dezember 2026: secure bei 10 und 20 Slaves um die Abweichung der Näherung bei none
-    # korrigiert (exakt minus Näherung je Kennzahl); setzt voraus, dass die Verschlüsselung sie nicht verändert
+    # Decision of 9 December 2026: secure at 10 and 20 slaves corrected by the deviation of the approximation
+    # under none (exact minus approximation per metric); assumes that encryption does not change it
     for slaves in (10, 20):
         parts = [pooled.get(k) for k in (("secure", slaves, "approx"), ("none", slaves, "exact"), ("none", slaves, "approx"))]
         if all(p and p["n"] > 1 for p in parts):

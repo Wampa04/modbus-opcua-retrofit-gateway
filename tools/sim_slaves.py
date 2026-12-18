@@ -1,19 +1,19 @@
-"""Simulierte Modbus-TCP-Slaves für die Skalierbarkeitstests des Gateways.
+"""Simulated Modbus TCP slaves for the gateway's scalability tests.
 
-Aufruf: python sim_slaves.py [--count 19] [--base-port 5020] [--bind 0.0.0.0]
+Usage: python sim_slaves.py [--count 19] [--base-port 5020] [--bind 0.0.0.0]
 
-Startet --count Slaves auf den Ports base-port, base-port + 1, ... Jeder Slave hat
-dieselbe Registerbelegung wie der reale Slave (Input Register 0 bis 7):
-  0     Zähler, steigt jede Sekunde um 1
-  1, 2  Laufzeit in Sekunden, 32 Bit, oberes Wort zuerst
-  3     Temperatur in 1/100 °C (je Slave verschieden, damit sich die Slaves unterscheiden)
-  4..6  Beschleunigung X, Y, Z in mg, Zweierkomplement
-  7     Vibration in mg
+Starts --count slaves on the ports base-port, base-port + 1, ... Each slave has the
+same register map as the real slave (input registers 0 to 7):
+  0     counter, increases by 1 every second
+  1, 2  runtime in seconds, 32 bit, high word first
+  3     temperature in 1/100 °C (different per slave so that the slaves can be told apart)
+  4..6  acceleration X, Y, Z in mg, two's complement
+  7     vibration in mg
 
-Beantwortet wird nur Funktionscode 04 (Read Input Registers), wie ihn das Gateway nutzt;
-andere Funktionscodes erhalten Exception 01, Adressen außerhalb 0 bis 7 Exception 02.
-Nur Standardbibliothek, damit das Skript unabhängig von der pymodbus-Version läuft.
-Beenden mit Strg+C.
+Only function code 04 (Read Input Registers) is answered, as used by the gateway;
+other function codes get exception 01, addresses outside 0 to 7 exception 02.
+Standard library only, so the script runs independently of the pymodbus version.
+Stop with Ctrl+C.
 """
 import argparse
 import asyncio
@@ -28,12 +28,12 @@ EXC_ILLEGAL_DATA_VALUE = 0x03
 
 
 def registers(index: int, start: float) -> list[int]:
-    """Aktueller Registerstand des Slaves mit der Nummer index."""
+    """Current register values of the slave with number index."""
     uptime = int(time.monotonic() - start)
-    temperature = 2400 + 10 * index  # 24,00 °C, 24,10 °C, ...
+    temperature = 2400 + 10 * index  # 24.00 °C, 24.10 °C, ...
     accel = (1007, -4, 215)
     return [
-        uptime & 0xFFFF,           # Zähler: läuft wie beim realen Slave im Sekundentakt
+        uptime & 0xFFFF,           # counter: ticks every second like on the real slave
         (uptime >> 16) & 0xFFFF,
         uptime & 0xFFFF,
         temperature & 0xFFFF,
@@ -47,7 +47,7 @@ def exception_pdu(function_code: int, code: int) -> bytes:
 
 
 def handle_pdu(pdu: bytes, index: int, start: float) -> bytes:
-    """Beantwortet eine Anfrage (PDU ohne MBAP-Header)."""
+    """Answers a request (PDU without MBAP header)."""
     function_code = pdu[0]
     if function_code != FC_READ_INPUT_REGISTERS:
         return exception_pdu(function_code, EXC_ILLEGAL_FUNCTION)
@@ -67,14 +67,14 @@ async def serve_client(reader, writer, index: int, start: float, name: str):
     print(f"{name}: connection from {peer[0]}:{peer[1]}")
     try:
         while True:
-            # MBAP-Header: Transaction ID, Protocol ID, Länge, Unit ID
+            # MBAP header: transaction ID, protocol ID, length, unit ID
             header = await reader.readexactly(7)
             transaction_id, protocol_id, length, unit_id = struct.unpack(">HHHB", header)
             if length < 2:
-                break  # ungültige Länge: Verbindung schließen
+                break  # invalid length: close the connection
             pdu = await reader.readexactly(length - 1)
             if protocol_id != 0:
-                continue  # kein Modbus: verwerfen
+                continue  # not Modbus: discard
             response = handle_pdu(pdu, index, start)
             writer.write(struct.pack(">HHHB", transaction_id, 0, len(response) + 1, unit_id) + response)
             await writer.drain()
