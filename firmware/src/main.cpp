@@ -1,22 +1,22 @@
-// Firmware WT32-ETH01, Schritt 4: Modbus-TCP-Slave mit Sensoren und Vibration.
-// Wie Schritt 3, dazu ein Vibrationswert aus dem MPU-6050: Der Sensor tastet
-// mit 1 kHz ab und schreibt in seinen FIFO; die Firmware bildet daraus je
-// 1.000 Werte (1 s) den Effektivwert der Schwankung ohne Schwerkraft.
+// Firmware WT32-ETH01, step 4: Modbus TCP slave with sensors and vibration.
+// Like step 3, plus a vibration value from the MPU-6050: the sensor samples
+// at 1 kHz and writes into its FIFO; from every 1,000 samples (1 s) the
+// firmware computes the RMS of the fluctuation without gravity.
 //
-// Verdrahtung:
+// Wiring:
 //   MPU-6050  SDA -> IO33, SCL -> IO32, VCC -> 3V3, GND -> GND
-//   DS18B20   Daten -> IO4 (4,7 kOhm nach 3V3), VDD -> 3V3, GND -> GND
+//   DS18B20   data -> IO4 (4.7 kOhm to 3V3), VDD -> 3V3, GND -> GND
 //
-// Registerbelegung (Adressen ab 0, Port 502), vorlaeufig:
-//   Input Register 0     Zaehler, steigt jede Sekunde um 1
-//   Input Register 1..2  Laufzeit in Sekunden, 32 Bit (1 = obere Haelfte)
-//   Input Register 3     Temperatur in 1/100 Grad Celsius, mit Vorzeichen
-//   Input Register 4..6  Beschleunigung X, Y, Z in mg, mit Vorzeichen
-//   Input Register 7     Vibration in mg: Effektivwert ueber 1 s, je Achse
-//                        ohne Mittelwert, die drei Achsen zusammengefasst
-//   Holding Register 0   frei beschreibbar, fuer Schreibtests
-// Vorzeichenbehaftete Werte stehen im Zweierkomplement. Liefert ein Sensor
-// keinen Wert, steht im Register 0x8000 (-32768).
+// Register map (addresses from 0, port 502), provisional:
+//   Input register 0     counter, increases by 1 every second
+//   Input register 1..2  runtime in seconds, 32 bit (1 = high half)
+//   Input register 3     temperature in 1/100 degrees Celsius, signed
+//   Input register 4..6  acceleration X, Y, Z in mg, signed
+//   Input register 7     vibration in mg: RMS over 1 s, per axis without
+//                        the mean, the three axes combined
+//   Holding register 0   freely writable, for write tests
+// Signed values are stored in two's complement. If a sensor delivers no
+// value, the register holds 0x8000 (-32768).
 
 #include <Arduino.h>
 #include <DallasTemperature.h>
@@ -29,7 +29,7 @@
 namespace
 {
     const IPAddress kLocalIp(192, 168, 0, 120);
-    const IPAddress kRouter(192, 168, 0, 1); // Adresse des Routers, bitte pruefen
+    const IPAddress kRouter(192, 168, 0, 1); // address of the router, please check
     const IPAddress kSubnetMask(255, 255, 255, 0);
 
     // Pins
@@ -37,7 +37,7 @@ namespace
     const int kI2cScl = 32;
     const int kOneWirePin = 4;
 
-    // MPU-6050 (I2C-Adresse 0x68, wenn AD0 offen oder auf GND liegt)
+    // MPU-6050 (I2C address 0x68 if AD0 is open or tied to GND)
     const uint8_t kMpuAddress = 0x68;
     const uint8_t kMpuRegSampleRateDiv = 0x19;
     const uint8_t kMpuRegConfig = 0x1A;
@@ -52,13 +52,13 @@ namespace
     const uint8_t kMpuRegFifoRw = 0x74;
     const uint8_t kMpuRegWhoAmI = 0x75;
     const uint8_t kMpuIntFifoOverflow = 0x10;
-    const float kMpuLsbPerG = 16384.0f; // Messbereich +/-2 g
+    const float kMpuLsbPerG = 16384.0f; // range +/-2 g
 
-    // FIFO und Vibration
+    // FIFO and vibration
     const uint16_t kFifoSizeBytes = 1024;
-    const uint16_t kBytesPerSample = 6; // X, Y, Z je 16 Bit
-    const uint16_t kSamplesPerRead = 20; // 120 Byte, passt in den I2C-Puffer (128 Byte)
-    const uint16_t kVibrationWindowSamples = 1000; // 1 s bei 1 kHz
+    const uint16_t kBytesPerSample = 6; // X, Y, Z, 16 bits each
+    const uint16_t kSamplesPerRead = 20; // 120 bytes, fits into the I2C buffer (128 bytes)
+    const uint16_t kVibrationWindowSamples = 1000; // 1 s at 1 kHz
 
     // Register
     const uint16_t kIregCounter = 0;
@@ -70,10 +70,10 @@ namespace
     const uint16_t kHregWriteTest = 0;
     const int16_t kInvalidValue = INT16_MIN; // 0x8000
 
-    // Zeiten
+    // Timing
     const uint32_t kCounterIntervalMs = 1000;
     const uint32_t kAccelIntervalMs = 100;
-    const uint32_t kFifoIntervalMs = 5; // bei 1 kHz rund 5 Werte je Abruf, FIFO reicht fuer 170 ms
+    const uint32_t kFifoIntervalMs = 5; // at 1 kHz about 5 samples per read, the FIFO holds 170 ms
     const uint32_t kStatusIntervalMs = 5000;
 
     ModbusIP modbus;
@@ -93,7 +93,7 @@ namespace
     int16_t temperatureCenti = kInvalidValue;
     int16_t accelMg[3] = {kInvalidValue, kInvalidValue, kInvalidValue};
 
-    // Summen fuer das laufende Fenster; daraus folgen Mittelwert und Varianz je Achse.
+    // Sums for the current window; mean and variance per axis follow from them.
     struct VibrationWindow
     {
         int64_t sum[3];
@@ -179,11 +179,11 @@ namespace
         window = {};
     }
 
-    // Leert den FIFO und startet ihn neu; das laufende Fenster wird verworfen.
+    // Empties the FIFO and restarts it; the current window is discarded.
     bool resetFifo()
     {
         resetWindow();
-        return mpuWrite(kMpuRegUserCtrl, 0x04) // FIFO_RESET (wirkt bei FIFO_EN = 0)
+        return mpuWrite(kMpuRegUserCtrl, 0x04) // FIFO_RESET (takes effect with FIFO_EN = 0)
             && mpuWrite(kMpuRegUserCtrl, 0x40); // FIFO_EN
     }
 
@@ -198,9 +198,9 @@ namespace
         {
             return;
         }
-        // Wecken mit dem Takt des Gyroskops (laut Datenblatt genauer als der
-        // interne Oszillator), Abtastrate 1 kHz (DLPF an: 1 kHz / (1 + 0)),
-        // Tiefpass 184 Hz, Messbereich +/-2 g, nur Beschleunigung in den FIFO.
+        // Wake up with the gyroscope clock (more accurate than the internal
+        // oscillator according to the datasheet), sample rate 1 kHz (DLPF on:
+        // 1 kHz / (1 + 0)), low-pass 184 Hz, range +/-2 g, only acceleration into the FIFO.
         mpuFound = mpuWrite(kMpuRegPowerMgmt1, 0x01)
             && mpuWrite(kMpuRegSampleRateDiv, 0x00)
             && mpuWrite(kMpuRegConfig, 0x01)
@@ -236,16 +236,16 @@ namespace
         setSignedIreg(kIregVibration, vibrationMg);
     }
 
-    // Effektivwert der Schwankung: je Achse die Varianz um den Mittelwert des
-    // Fensters (damit faellt die Schwerkraft heraus), dann die Wurzel aus der
-    // Summe der drei Varianzen.
+    // RMS of the fluctuation: per axis the variance around the window's mean
+    // (this removes gravity), then the square root of the sum of the three
+    // variances.
     void finishWindow(uint32_t now)
     {
         const int64_t n = window.samples;
         double variance = 0.0;
         for (int axis = 0; axis < 3; ++axis)
         {
-            // n * Summe(x^2) - (Summe x)^2 = n^2 * Varianz, exakt in 64 Bit
+            // n * sum(x^2) - (sum x)^2 = n^2 * variance, exact in 64 bits
             const int64_t scaled = n * window.sumSquares[axis] - window.sum[axis] * window.sum[axis];
             variance += static_cast<double>(scaled) / static_cast<double>(n * n);
         }
@@ -291,7 +291,7 @@ namespace
         const uint16_t fifoBytes = (countRaw[0] << 8) | countRaw[1];
         if ((status & kMpuIntFifoOverflow) || fifoBytes >= kFifoSizeBytes)
         {
-            // Ueberlauf: Daten fehlen und die Reihenfolge X, Y, Z ist nicht mehr sicher.
+            // Overflow: data is missing and the order X, Y, Z is no longer certain.
             ++fifoOverflows;
             setVibrationInvalid();
             resetFifo();
@@ -329,8 +329,8 @@ namespace
             return;
         }
         temperatureSensor.setResolution(12);
-        // Nicht blockierend messen, damit der Modbus-Server waehrend der
-        // Wandlung (bis zu 750 ms) weiter antwortet.
+        // Measure without blocking so that the Modbus server keeps answering
+        // during the conversion (up to 750 ms).
         temperatureSensor.setWaitForConversion(false);
         temperatureWaitMs = temperatureSensor.millisToWaitForConversion();
         temperatureSensor.requestTemperatures();
@@ -359,7 +359,7 @@ void setup()
     delay(500);
     WiFi.onEvent(onNetworkEvent);
 
-    // Standardparameter aus der Board-Definition wt32-eth01.
+    // Default parameters from the wt32-eth01 board definition.
     ethStarted = ETH.begin();
     Serial.printf("LOG ETH.begin() = %d\n", ethStarted);
     if (!ethStarted)
@@ -370,7 +370,7 @@ void setup()
     Serial.printf("LOG ETH.config() = %d\n", configured);
     Serial.printf("LOG MAC address %s\n", ETH.macAddress().c_str());
 
-    modbus.server(); // Standardport 502
+    modbus.server(); // default port 502
     modbus.addIreg(kIregCounter, 0);
     modbus.addIreg(kIregUptimeHigh, 0);
     modbus.addIreg(kIregUptimeLow, 0);

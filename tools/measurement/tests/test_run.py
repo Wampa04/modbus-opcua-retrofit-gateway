@@ -1,4 +1,4 @@
-"""Tests für run.py: benötigte Simulator-Ports und Gültigkeit eines Durchlaufs."""
+"""Tests for run.py: required simulator ports and validity of a run."""
 import sys
 import unittest
 from pathlib import Path
@@ -36,14 +36,14 @@ class RunTest(unittest.TestCase):
         self.assertFalse(validity(dict(GOOD, tcpdump_dropped="unknown"))[0])
 
     def test_validity_missing_pi_values(self):
-        # Ein abgebrochener Start liefert keine Werte vom Pi: ungültig, nicht gültig
+        # An aborted start delivers no values from the Pi: invalid, not valid
         self.assertFalse(validity({"scenario": "secure", "client_exit_code": 0})[0])
 
     def test_validity_reference(self):
         self.assertEqual(validity({"scenario": "reference"}), (True, []))
 
     def test_validity_aborted(self):
-        # Ein Abbruch mit Ausnahme (z. B. Slave nicht erreichbar) darf nie als gültig gelten
+        # An abort with an exception (e.g. slave not reachable) must never count as valid
         self.assertFalse(validity({"scenario": "reference", "error": "cannot connect"})[0])
         self.assertFalse(validity(dict(GOOD, error="KeyboardInterrupt"))[0])
 

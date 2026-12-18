@@ -1,6 +1,6 @@
-// Umrechnung der Modbus-Rohwerte in Messgrößen mit Bedeutung
-// (Q-F1: Typ, Vorzeichen, Einheit, Wortreihenfolge; Q-F2: 0x8000 = kein Wert).
-// Die Registerbelegung selbst steht in der Konfigurationsdatei (config.hpp).
+// Conversion of raw Modbus values into meaningful measured quantities
+// (Q-F1: type, sign, unit, word order; Q-F2: 0x8000 = no value).
+// The register map itself is in the config file (config.hpp).
 #pragma once
 
 #include <cstdint>
@@ -10,34 +10,34 @@
 
 namespace gateway {
 
-// Wie ein Wert in den Registern abgelegt ist
+// How a value is stored in the registers
 enum class RegisterType {
-    UInt16,    // ein Register, ohne Vorzeichen
-    Int16,     // ein Register, Zweierkomplement
-    UInt32Be,  // zwei Register, oberes Wort zuerst (Big Endian)
+    UInt16,    // one register, unsigned
+    Int16,     // one register, two's complement
+    UInt32Be,  // two registers, high word first (big endian)
 };
 
-// Anzahl der Register, die ein Wert dieses Typs belegt
+// Number of registers a value of this type occupies
 constexpr int registerWidth(RegisterType type) {
     return type == RegisterType::UInt32Be ? 2 : 1;
 }
 
-// Beschreibung einer Messgröße in der Registerbelegung
+// Description of a measured quantity in the register map
 struct Channel {
     std::string name;
     std::string unit;
-    int offset = 0;                          // Index des (ersten) Registers im gelesenen Block
+    int offset = 0;                          // index of the (first) register in the block read
     RegisterType type = RegisterType::UInt16;
-    double scale = 1.0;                      // physikalischer Wert = Rohwert * scale
-    int decimals = 0;                        // Nachkommastellen, auf die gerundet wird
-    bool noValueMarker = false;              // true: 0x8000 bedeutet „Sensor liefert keinen Wert“
+    double scale = 1.0;                      // physical value = raw value * scale
+    int decimals = 0;                        // decimal places to round to
+    bool noValueMarker = false;              // true: 0x8000 means "sensor delivers no value"
 };
 
 inline constexpr std::uint16_t kNoValue = 0x8000;
 
-// Rechnet eine Messgröße aus dem gelesenen Registerblock um.
-// Liefert std::nullopt, wenn der Sensor keinen Wert hat (0x8000)
-// oder der Block zu kurz für den Kanal ist.
+// Converts a measured quantity from the register block read.
+// Returns std::nullopt if the sensor has no value (0x8000)
+// or the block is too short for the channel.
 std::optional<double> decode(const Channel& channel, std::span<const std::uint16_t> regs);
 
 }  // namespace gateway

@@ -1,4 +1,4 @@
-"""Tests für series.py: Fortsetzen nach Abbruch, ohne Daten zu verlieren."""
+"""Tests for series.py: resuming after an abort without losing data."""
 import json
 import sys
 import tempfile
@@ -37,7 +37,7 @@ class SeriesTest(unittest.TestCase):
         moved = self.run_dir.with_name("run1_invalid_1")
         self.assertTrue((moved / "capture.pcap").exists())
         self.assertFalse(self.run_dir.exists())
-        # Ein zweiter halber Lauf bekommt die nächste freie Nummer
+        # A second partial run gets the next free number
         self.run_dir.mkdir()
         pending([SPEC], self.root)
         self.assertTrue(self.run_dir.with_name("run1_invalid_2").exists())

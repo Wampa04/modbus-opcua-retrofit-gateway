@@ -1,6 +1,6 @@
-// Konfiguration des Gateways aus einer TOML-Datei: OPC-UA-Server mit Absicherung, Log-Ausgabe,
-// Slaves und deren Registerbelegung. Slaves und Belegungen lassen sich so ohne Änderung am Code
-// hinzufügen oder tauschen (L-K2), Abfragetakt je Slave einstellbar (Q-P2).
+// Gateway configuration from a TOML file: OPC UA server with security, log output,
+// slaves and their register maps. Slaves and register maps can thus be added or swapped
+// without changing the code (L-K2); poll interval configurable per slave (Q-P2).
 #pragma once
 
 #include "decoder.hpp"
@@ -16,36 +16,36 @@
 namespace gateway {
 
 struct SlaveConfig {
-    std::string name;  // erscheint als Objekt im OPC-UA-Adressraum
+    std::string name;  // appears as an object in the OPC UA address space
     std::string host;
     int port = 502;
     int unitId = 1;
     std::chrono::milliseconds pollInterval{1000};
     std::chrono::milliseconds responseTimeout{500};
     int failuresUntilOffline = 3;
-    int firstRegister = 0;   // erstes Input Register des Blocks
-    int registerCount = 0;   // Länge des Blocks, in einer Anfrage gelesen (Q-P1)
+    int firstRegister = 0;   // first input register of the block
+    int registerCount = 0;   // length of the block, read in one request (Q-P1)
     std::vector<Channel> channels;
 };
 
-// Absicherung des OPC-UA-Servers. Die Dateien liegen außerhalb des Repositorys; ein Pfad mit
-// "~/" am Anfang beginnt im Home-Verzeichnis, ein relativer Pfad beim Ordner der Konfigurationsdatei.
+// Security of the OPC UA server. The files live outside the repository; a path starting with
+// "~/" starts in the home directory, a relative path at the folder of the config file.
 struct SecurityConfig {
-    std::filesystem::path certificate;     // Serverzertifikat (DER), mit ApplicationUri im SAN
-    std::filesystem::path privateKey;      // privater Schlüssel dazu, nur für den Besitzer lesbar
-    std::filesystem::path trustedClients;  // Ordner mit den Zertifikaten zugelassener Clients
-    std::filesystem::path users;           // Benutzer mit Passwort (loadUsers), nur für den Besitzer lesbar
-    // Zusätzlicher Endpunkt ohne Signatur und Verschlüsselung, nur für die Messung des
-    // Overheads der Verschlüsselung (L-S4)
+    std::filesystem::path certificate;     // server certificate (DER), with ApplicationUri in the SAN
+    std::filesystem::path privateKey;      // its private key, readable by the owner only
+    std::filesystem::path trustedClients;  // folder with the certificates of allowed clients
+    std::filesystem::path users;           // users with passwords (loadUsers), readable by the owner only
+    // Additional endpoint without signing and encryption, only for measuring the
+    // encryption overhead (L-S4)
     bool allowUnencrypted = false;
 };
 
 struct OpcUaConfig {
     std::uint16_t port = 4840;
-    // Untergrenze für das Sendeintervall der Abonnements; begrenzt die Latenz nach unten (L-P1)
+    // Lower bound for the publishing interval of subscriptions; sets the floor for latency (L-P1)
     double minPublishingIntervalMs = 100.0;
-    // Obergrenze für die Warteschlange je überwachter Variable; bestimmt, wie lange das Gateway
-    // Meldungen für einen nicht abholenden Client puffert (L-Z5)
+    // Upper bound for the queue per monitored variable; determines how long the gateway
+    // buffers notifications for a client that does not fetch them (L-Z5)
     std::uint32_t maxQueueSize = 100;
     SecurityConfig security;
 };
@@ -58,29 +58,29 @@ struct UserLogin {
 struct GatewayConfig {
     OpcUaConfig opcua;
     std::vector<SlaveConfig> slaves;
-    bool logValues = true;  // jede gelesene Wertezeile ausgeben; für Messläufe abschaltbar
+    bool logValues = true;  // print every value line read; can be switched off for measurement runs
 };
 
-// Fehler in der Konfiguration; die Meldung nennt Datei, Zeile und Schlüssel
+// Error in the configuration; the message names file, line and key
 class ConfigError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// Liest und prüft die Konfigurationsdatei; wirft ConfigError
+// Reads and validates the config file; throws ConfigError
 GatewayConfig loadConfig(const std::filesystem::path& path);
 
-// Wie loadConfig, aber aus einem Text; sourceName erscheint in den Fehlermeldungen,
-// relative Pfade beginnen bei baseDir
+// Like loadConfig, but from a string; sourceName appears in the error messages,
+// relative paths start at baseDir
 GatewayConfig parseConfig(std::string_view text, std::string_view sourceName,
                           const std::filesystem::path& baseDir = {});
 
-// Liest die Benutzerdatei: ein oder mehrere [[user]] mit name und password. Wirft ConfigError,
-// auch wenn die Datei für Gruppe oder andere lesbar ist.
+// Reads the users file: one or more [[user]] with name and password. Throws ConfigError,
+// also if the file is readable by group or others.
 std::vector<UserLogin> loadUsers(const std::filesystem::path& path);
 
-// Wirft ConfigError, wenn die Datei fehlt oder Gruppe bzw. andere Rechte darauf haben
-// (für Passwörter und private Schlüssel)
+// Throws ConfigError if the file is missing or group or others have permissions on it
+// (for passwords and private keys)
 void requireOwnerOnly(const std::filesystem::path& path, std::string_view what);
 
 }  // namespace gateway

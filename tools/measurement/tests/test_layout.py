@@ -1,4 +1,4 @@
-"""Tests für layout.py: Matrix der Durchläufe, Konfigurationsnamen und Ordnerstruktur."""
+"""Tests for layout.py: matrix of runs, config names and folder structure."""
 import json
 import sys
 import tempfile

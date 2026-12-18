@@ -1,4 +1,4 @@
-"""Tests für extract.py: Auswertung der tshark-Ausgabe (ohne tshark, mit Zeilen wie tshark sie liefert)."""
+"""Tests for extract.py: parsing the tshark output (without tshark, with lines as tshark produces them)."""
 import sys
 import unittest
 from pathlib import Path
@@ -23,10 +23,10 @@ class ExtractTest(unittest.TestCase):
             self.assertAlmostEqual(parse_time(text), expected, places=6, msg=text)
 
     def test_pair_modbus(self):
-        # (time, srcport, dstport, trans_id): Anfrage an den Slave, dann Antwort vom Slave
+        # (time, srcport, dstport, trans_id): request to the slave, then response from the slave
         rows = [(T0, 40000, 502, 7), (T0 + 0.001, 40001, 5020, 7),
                 (T0 + 0.002, 502, 40000, 7), (T0 + 0.003, 5020, 40001, 7),
-                (T0 + 0.1, 40000, 502, 8)]  # letzte Anfrage ohne Antwort
+                (T0 + 0.1, 40000, 502, 8)]  # last request without a response
         self.assertEqual(pair_modbus(rows), [("ModbusSlave", T0, T0 + 0.002), ("Sim01", T0 + 0.001, T0 + 0.003)])
 
     def test_pair_modbus_new_connection_reuses_trans_id(self):

@@ -1,8 +1,7 @@
-// Retrofit-Gateway: liest zyklisch die Input Register der Modbus-Slaves und stellt die
-// umgerechneten Messgrößen über einen OPC-UA-Server bereit. Slaves und Registerbelegung
-// stehen in einer TOML-Datei (config.hpp). Jeder Slave wird in einem eigenen Thread
-// abgefragt, damit ein ausgefallener Slave weder die übrigen noch den Server aufhält
-// (Q-K1, L-Z2).
+// Retrofit gateway: cyclically reads the input registers of the Modbus slaves and exposes
+// the converted quantities through an OPC UA server. Slaves and register maps are in a
+// TOML file (config.hpp). Each slave is polled in its own thread so that a failed slave
+// holds up neither the others nor the server (Q-K1, L-Z2).
 
 #include "config.hpp"
 #include "decoder.hpp"
@@ -28,12 +27,12 @@
 
 namespace {
 
-// Wird von Strg+C gesetzt; der Server prüft ihn in seiner Schleife, die Abfrage-Threads ebenso
+// Set by Ctrl+C; the server checks it in its loop, and so do the polling threads
 volatile UA_Boolean g_running = true;
 
 void handleSignal(int /*signal*/) { g_running = false; }
 
-// Ortszeit mit Millisekunden, damit sich Ausfall und Wiederkehr zeitlich auswerten lassen
+// Local time with milliseconds so that failure and recovery can be analysed over time
 std::string timestamp() {
     const auto now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
     return std::format("{:%H:%M:%S}", std::chrono::zoned_time{std::chrono::current_zone(), now});
@@ -58,7 +57,7 @@ std::string formatValues(const gateway::SlaveConfig& slave, std::span<const std:
     return line;
 }
 
-// Alles, was zur Abfrage eines Slaves gehört
+// Everything that belongs to polling one slave
 struct SlaveRuntime {
     explicit SlaveRuntime(const gateway::SlaveConfig& slaveConfig)
         : config(slaveConfig),
@@ -70,8 +69,8 @@ struct SlaveRuntime {
     gateway::ModbusSlave modbus;
 };
 
-// Fragt einen Slave im festen Takt ab, legt jedes Ergebnis in seinem ValueStore ab und
-// schreibt den neuen Stand sofort in die OPC-UA-Variablen des Slaves
+// Polls a slave at a fixed rate, stores every result in its ValueStore and immediately
+// writes the new state into the slave's OPC UA variables
 void pollLoop(SlaveRuntime& runtime, gateway::OpcUaServer& server, std::size_t index,
               bool logValues) {
     const gateway::SlaveConfig& config = runtime.config;
@@ -83,7 +82,7 @@ void pollLoop(SlaveRuntime& runtime, gateway::OpcUaServer& server, std::size_t i
         const auto stateBefore = slave.state();
         const int failuresBefore = slave.consecutiveFailures();
 
-        // Alle Register in einer Anfrage lesen (Funktionscode 04, Q-P1)
+        // Read all registers in one request (function code 04, Q-P1)
         const auto result = slave.readInputRegisters(config.firstRegister, regs);
 
         switch (result) {
@@ -128,8 +127,8 @@ void pollLoop(SlaveRuntime& runtime, gateway::OpcUaServer& server, std::size_t i
                          config.name, UA_StatusCode_name(written));
         }
 
-        // Fester Takt: die nächste Abfrage startet einen Takt nach der vorigen, nicht nach
-        // deren Ende. Hat eine Abfrage länger gedauert, wird nicht nachgeholt.
+        // Fixed rate: the next poll starts one interval after the previous one started, not
+        // after it ended. If a poll took longer, missed polls are not made up.
         nextPoll += config.pollInterval;
         const auto now = std::chrono::steady_clock::now();
         if (nextPoll < now) {
@@ -144,14 +143,14 @@ void pollLoop(SlaveRuntime& runtime, gateway::OpcUaServer& server, std::size_t i
 int main(int argc, char* argv[]) {
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
-    // Schreiben auf eine vom Slave geschlossene Verbindung darf das Programm nicht beenden
+    // Writing to a connection closed by the slave must not terminate the program
     std::signal(SIGPIPE, SIG_IGN);
 
     if (argc > 2) {
         std::println(stderr, "usage: {} [config.toml]", argv[0]);
         return 2;
     }
-    // Ohne Argument die Datei im Quellordner (GATEWAY_DEFAULT_CONFIG kommt aus CMake)
+    // Without an argument, the file in the source folder (GATEWAY_DEFAULT_CONFIG comes from CMake)
     const std::filesystem::path configPath = argc == 2 ? argv[1] : GATEWAY_DEFAULT_CONFIG;
 
     try {
@@ -159,7 +158,7 @@ int main(int argc, char* argv[]) {
         std::println("[{}] config {} with {} slave(s)", timestamp(), configPath.string(),
                      config.slaves.size());
 
-        // unique_ptr, weil die Abfrage-Threads Referenzen auf die Einträge halten
+        // unique_ptr because the polling threads hold references to the entries
         std::vector<std::unique_ptr<SlaveRuntime>> runtimes;
         for (const auto& slaveConfig : config.slaves) {
             runtimes.push_back(std::make_unique<SlaveRuntime>(slaveConfig));

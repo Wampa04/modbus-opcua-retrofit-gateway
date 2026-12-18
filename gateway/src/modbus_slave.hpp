@@ -1,5 +1,5 @@
-// Verbindung zu einem Modbus-TCP-Slave mit eigener Zeitüberschreitung,
-// Ausfallerkennung und selbstständigem Neuaufbau (Q-Z1 bis Q-Z3, L-Z5).
+// Connection to a Modbus TCP slave with its own response timeout,
+// failure detection and automatic reconnection (Q-Z1 to Q-Z3, L-Z5).
 #pragma once
 
 #include <chrono>
@@ -14,13 +14,13 @@ namespace gateway {
 
 enum class ReadResult {
     Ok,
-    ConnectionError,  // keine Antwort oder Verbindung verloren
-    Exception,        // Slave antwortet mit Exception-Code
+    ConnectionError,  // no response or connection lost
+    Exception,        // slave responds with an exception code
 };
 
 enum class SlaveState {
     Online,
-    Offline,  // mehrere Abfragen in Folge ohne Antwort
+    Offline,  // several consecutive polls without a response
 };
 
 class ModbusSlave {
@@ -32,13 +32,13 @@ public:
     ModbusSlave(const ModbusSlave&) = delete;
     ModbusSlave& operator=(const ModbusSlave&) = delete;
 
-    // Liest Input Register in einer Anfrage (FC 04). Baut die Verbindung bei Bedarf
-    // vorher auf; nach einem Verbindungsfehler wird sie geschlossen, nicht wiederverwendet.
+    // Reads input registers in one request (FC 04). Connects first if needed;
+    // after a connection error the connection is closed, not reused.
     ReadResult readInputRegisters(int firstRegister, std::span<std::uint16_t> out);
 
     SlaveState state() const { return state_; }
     int consecutiveFailures() const { return consecutiveFailures_; }
-    // Text zum letzten Fehler (libmodbus bzw. Exception-Code)
+    // Text of the last error (libmodbus or exception code)
     const std::string& lastError() const { return lastError_; }
     const std::string& host() const { return host_; }
     int port() const { return port_; }

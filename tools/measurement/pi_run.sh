@@ -1,13 +1,13 @@
 #!/bin/bash
-# Pi-Seite eines Messdurchlaufs. Wird von run.py per SSH aufgerufen (Skript über stdin).
+# Pi side of a measurement run. Called by run.py via SSH (script over stdin).
 #
 #   pi_run.sh start <config_path> <run_dir> [host:port ...]
-#                                             Drosselung und Slaves prüfen, Mitschnitt, Gateway, Ressourcen-Log
-#   pi_run.sh stop <run_dir>                  alles beenden, Drosselung und verworfene Pakete melden
+#                                             check throttling and slaves, capture, gateway, resource log
+#   pi_run.sh stop <run_dir>                  stop everything, report throttling and dropped packets
 #
-# Ausgabe: key=value-Zeilen auf stdout. Exit 2: Pi drosselt; Exit 3: Aufruf oder Zustand falsch
-# (auch: Gateway oder tcpdump eines abgebrochenen Laufs läuft noch); Exit 4: Slave vom Pi aus nicht erreichbar.
-# Einmalig auf dem Pi: Release-Build nach gateway/build-release, tcpdump ohne root
+# Output: key=value lines on stdout. Exit 2: Pi is throttling; exit 3: wrong usage or state
+# (also: gateway or tcpdump of an aborted run still running); exit 4: slave not reachable from the Pi.
+# Once on the Pi: release build into gateway/build-release, tcpdump without root
 # (sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump).
 set -euo pipefail
 
@@ -16,7 +16,7 @@ FILTER='tcp port 502 or tcp portrange 5020-5038 or tcp port 4840'
 
 value() { "$@" | cut -d= -f2; }
 
-# Wartet bis zu 5 s auf das Ende des Prozesses, danach SIGKILL
+# Waits up to 5 s for the process to end, then SIGKILL
 stop_pid() {
     local pid=$1 signal=$2
     kill "-$signal" "$pid" 2>/dev/null || return 0
@@ -33,12 +33,12 @@ start() {
     throttled=$(value vcgencmd get_throttled)
     echo "throttled_before=$throttled"
     [ "$throttled" = "0x0" ] || exit 2
-    # Ein übrig gebliebenes Gateway würde Port 4840 belegen und statt des neuen gemessen
+    # A leftover gateway would occupy port 4840 and be measured instead of the new one
     if pgrep -f "$GATEWAY" >/dev/null || pgrep -x tcpdump >/dev/null; then
         echo "gateway or tcpdump of an earlier run still running, run stop on its run dir first" >&2
         exit 3
     fi
-    # Erreichbarkeit vom Pi aus, denn die Firewall des Desktop-Rechners prüft nur fremde Verbindungen
+    # Reachability from the Pi, because the desktop computer's firewall only filters outside connections
     for target in "$@"; do
         timeout 1 bash -c "</dev/tcp/${target%:*}/${target##*:}" 2>/dev/null || unreachable+=("$target")
     done
@@ -51,16 +51,16 @@ start() {
     echo "gateway_sha256=$(sha256sum "$GATEWAY" | cut -d' ' -f1)"
     echo "clk_tck=$(getconf CLK_TCK)"
 
-    # Alle Hintergrundprozesse ohne stdin und mit eigener Ausgabe, damit die SSH-Sitzung endet
+    # All background processes without stdin and with their own output so that the SSH session ends
     setsid tcpdump -i eth0 -B 16384 -s 0 -w "$dir/capture.pcap" "$FILTER" \
         </dev/null >"$dir/tcpdump.log" 2>&1 &
     echo $! >"$dir/tcpdump.pid"
-    # tcpdump muss laufen, bevor das Gateway die ersten Verbindungen aufbaut
+    # tcpdump must be running before the gateway opens its first connections
     sleep 1
     setsid "$GATEWAY" "$config" </dev/null >"$dir/gateway.log" 2>&1 &
     local gateway=$!
     echo "$gateway" >"$dir/gateway.pid"
-    # Je Sekunde CPU-Zeit (Felder 14 und 15 von /proc/<pid>/stat) und RSS des Gateways
+    # Every second the gateway's CPU time (fields 14 and 15 of /proc/<pid>/stat) and RSS
     setsid bash -c '
         echo t_unix,utime_ticks,stime_ticks,rss_kb
         while [ -r /proc/$0/stat ]; do
@@ -74,8 +74,8 @@ start() {
 
 stop() {
     local dir=$1 dropped
-    # SIGTERM statt SIGINT: Hintergrundprozesse einer nicht interaktiven bash ignorieren SIGINT;
-    # Gateway und tcpdump beenden sich bei SIGTERM ebenso geordnet
+    # SIGTERM instead of SIGINT: background processes of a non-interactive bash ignore SIGINT;
+    # gateway and tcpdump shut down just as cleanly on SIGTERM
     [ -d "$dir" ] || { echo "run dir missing: $dir" >&2; exit 3; }
     stop_pid "$(cat "$dir/gateway.pid")" TERM
     stop_pid "$(cat "$dir/monitor.pid")" TERM

@@ -1,2 +1,2 @@
-# Shell-Skripte laufen auf dem Pi und brauchen LF-Zeilenenden
+# Shell scripts run on the Pi and need LF line endings
 *.sh text eol=lf

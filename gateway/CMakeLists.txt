@@ -5,28 +5,28 @@ project(retrofit_gateway
         DESCRIPTION "Retrofit gateway: Modbus TCP to OPC UA"
         LANGUAGES C CXX)
 
-# C++23 ohne Compiler-Erweiterungen (festgelegt am 9. November 2026)
+# C++23 without compiler extensions (decided on 9 November 2026)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Ohne Angabe wird mit Debug-Informationen gebaut
+# If not specified, build with debug information
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-# open62541 bringt eine CMake-Konfiguration mit (Paket libopen62541-1.4-dev)
+# open62541 ships a CMake configuration (package libopen62541-1.4-dev)
 find_package(open62541 1.4 REQUIRED)
 
-# libmodbus und toml++ werden über pkg-config gefunden (Pakete libmodbus-dev, libtomlplusplus-dev)
+# libmodbus and toml++ are found via pkg-config (packages libmodbus-dev, libtomlplusplus-dev)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus>=3.1)
 pkg_check_modules(TOMLPP REQUIRED IMPORTED_TARGET tomlplusplus>=3.4)
 
-# Konfigurationsdatei, die das Gateway ohne Argument liest
+# Config file the gateway reads when started without an argument
 set(GATEWAY_DEFAULT_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/config/gateway.toml")
 
-# Kern als eigene Bibliothek, damit Gateway und Tests dieselben Teile nutzen
+# Core as a separate library so that the gateway and the tests share the same parts
 add_library(gateway_core STATIC
         src/config.cpp
         src/decoder.cpp
@@ -36,7 +36,7 @@ target_include_directories(gateway_core PUBLIC src)
 target_compile_options(gateway_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(gateway_core PUBLIC PkgConfig::MODBUS PkgConfig::TOMLPP open62541::open62541)
 
-# Abfrage-Thread
+# Polling threads
 find_package(Threads REQUIRED)
 target_link_libraries(gateway_core PUBLIC Threads::Threads)
 
@@ -50,7 +50,7 @@ target_link_libraries(gateway PRIVATE
         open62541::open62541
         PkgConfig::MODBUS)
 
-# Tests: in CLion als eigenes Ziel decoder_test, oder mit ctest
+# Tests: in CLion as a separate target decoder_test, or with ctest
 enable_testing()
 add_executable(decoder_test tests/decoder_test.cpp)
 target_compile_options(decoder_test PRIVATE -Wall -Wextra -Wpedantic)

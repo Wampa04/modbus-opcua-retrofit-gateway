@@ -1,6 +1,6 @@
-"""Test für pi_run.sh mit Ersatzprogrammen für vcgencmd, tcpdump und das Gateway.
+"""Test for pi_run.sh with stand-in programs for vcgencmd, tcpdump and the gateway.
 
-Läuft nur, wo bash und /proc vorhanden sind (Linux); unter Windows wird er übersprungen.
+Runs only where bash and /proc are available (Linux); skipped on Windows.
 """
 import os
 import shutil

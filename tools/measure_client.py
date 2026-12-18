@@ -1,21 +1,21 @@
-"""Messclient für die Messreihen: abonniert alle Variablen des Gateways und protokolliert jede Meldung.
+"""Measurement client for the measurement series: subscribes to all gateway variables and logs every notification.
 
-Aufruf (auf dem Desktop-Rechner):
-  python measure_client.py --out messung.csv [--policy rsapss|none] [--duration 310]
+Usage (on the desktop computer):
+  python measure_client.py --out measurement.csv [--policy rsapss|none] [--duration 310]
                            [--url opc.tcp://192.168.0.110:4840] [--client-dir ~/gateway-client]
 
-Der Client meldet sich als Benutzer "reader" an (Passwort aus <client-dir>/password.txt, sonst
-Abfrage), wahlweise über Aes256_Sha256_RsaPss mit SignAndEncrypt oder über den Endpunkt ohne
-Sicherheit (nur wenn das Gateway mit allow_unencrypted = true läuft, für L-S4). Zertifikat und
-Schlüssel legt make_client_cert.py an.
+The client logs in as user "reader" (password from <client-dir>/password.txt, otherwise
+prompted), either via Aes256_Sha256_RsaPss with SignAndEncrypt or via the endpoint without
+security (only if the gateway runs with allow_unencrypted = true, for L-S4). Certificate and
+key are created by make_client_cert.py.
 
-Abonniert werden je Slave alle Messgrößen und ConnectionState mit Sendeintervall 5 ms,
-Abtastintervall 0 und Trigger StatusValueTimestamp, sodass jede Abfrage des Gateways genau eine
-Meldung je Variable auslöst (festgelegt am 28. und 29. November 2026). Die Gateway-Latenz selbst
-kommt aus dem Mitschnitt am Pi; die CSV-Datei dient dazu, Meldungen zu zählen, Lücken zu finden
-und die Mitschnitte zuzuordnen. Die Empfangszeit stammt von der Uhr des Desktop-Rechners.
+For each slave it subscribes to all quantities and ConnectionState with publishing interval 5 ms,
+sampling interval 0 and trigger StatusValueTimestamp, so that every gateway poll triggers exactly
+one notification per variable (decided on 28 and 29 November 2026). The gateway latency itself
+comes from the capture on the Pi; the CSV file is used to count notifications, find gaps and
+match the captures. The receive time comes from the desktop computer's clock.
 
-Spalten der CSV-Datei: recv_utc, slave, variable, status, source_utc, server_utc, value
+Columns of the CSV file: recv_utc, slave, variable, status, source_utc, server_utc, value
 """
 import argparse
 import asyncio
@@ -30,13 +30,13 @@ from pathlib import Path
 from asyncua import Client, ua
 from asyncua.crypto.security_policies import SecurityPolicyAes256Sha256RsaPss
 
-# Muss mit APPLICATION_URI in make_client_cert.py übereinstimmen
+# Must match APPLICATION_URI in make_client_cert.py
 APPLICATION_URI = "urn:ba-retrofit-gateway:measure-client"
 NAMESPACE_URI = "urn:ba-retrofit-gateway"
 USER = "reader"
 PUBLISHING_INTERVAL_MS = 5
 
-# Beim Kabeltest meldet asyncua jede Sekunde einen Traceback und verdeckt die Aufforderung zum Stecken.
+# During the cable test asyncua prints a traceback every second, hiding the prompt to plug the cable back in.
 logging.getLogger("asyncua.client.ua_session.UaSession").addFilter(
     lambda record: "Publish iteration crashed" not in record.getMessage())
 
@@ -50,7 +50,7 @@ def iso(ts):
 
 
 class Recorder:
-    """Sammelt die Meldungen im Speicher; geschrieben wird erst nach der Messung."""
+    """Collects the notifications in memory; they are written only after the measurement."""
 
     def __init__(self, names):
         self.names = names  # NodeId -> (slave, variable)
@@ -67,8 +67,8 @@ class Recorder:
 
 async def run(args):
     client_dir = Path(args.client_dir).expanduser()
-    # Ohne auto_reconnect gibt asyncua eine Sekunde nach dem Kabelzug auf. Mit Wiederverbindung nimmt der Client
-    # die Sitzung auf einem neuen Kanal wieder auf und übernimmt die Subscription; Pausen höchstens 5 s.
+    # Without auto_reconnect asyncua gives up one second after the cable is pulled. With reconnection the client
+    # resumes the session on a new channel and transfers the subscription; pauses of at most 5 s.
     client = Client(args.url, timeout=10, auto_reconnect=True, reconnect_max_delay=5)
     client.application_uri = APPLICATION_URI
     client.name = "Retrofit-Gateway measurement client"
@@ -100,7 +100,7 @@ async def run(args):
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = PUBLISHING_INTERVAL_MS
         params.RequestedMaxKeepAliveCount = 1000
-        # Lebensdauer ohne Publish-Anfragen: 15.000 x 5 ms = 75 s, länger als die 60 s aus L-Z5
+        # Lifetime without publish requests: 15,000 x 5 ms = 75 s, longer than the 60 s from L-Z5
         params.RequestedLifetimeCount = 15000
         params.MaxNotificationsPerPublish = 0
         params.PublishingEnabled = True
@@ -111,10 +111,10 @@ async def run(args):
         requests = []
         for handle, node_id in enumerate(names, start=1):
             mp = ua.MonitoringParameters()
-            # asyncua ordnet die Meldungen über den ClientHandle zu, er muss je Variable eindeutig sein
+            # asyncua matches notifications by ClientHandle, so it must be unique per variable
             mp.ClientHandle = handle
             mp.SamplingInterval = 0
-            # 60 s bei 100 ms Abfragetakt (L-Z5); das Gateway erlaubt bis max_queue_size
+            # 60 s at 100 ms poll interval (L-Z5); the gateway allows up to max_queue_size
             mp.QueueSize = 600
             mp.DiscardOldest = True
             trigger = ua.DataChangeFilter()
@@ -146,7 +146,7 @@ def write_csv(path, rows):
 
 
 def summary(rows, slaves):
-    # Abfragerunden je Slave: verschiedene Quell-Zeitstempel von counter
+    # Poll rounds per slave: distinct source timestamps of counter
     rounds = defaultdict(set)
     per_item = defaultdict(int)
     for _, slave, variable, _, source, _, _ in rows:

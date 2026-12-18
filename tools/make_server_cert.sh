@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Legt die Dateien für die Absicherung des OPC-UA-Servers an (auf dem Pi ausführen):
-#   own/server_cert.der   selbst signiertes Serverzertifikat (RSA 2048, SHA-256, 5 Jahre)
-#   own/server_key.der    privater Schlüssel dazu, nur für den Besitzer lesbar
-#   trusted/              Ordner für die Zertifikate zugelassener Clients (anfangs leer)
-#   users.toml            Benutzer "reader" mit zufälligem Passwort, nur für den Besitzer lesbar
+# Creates the files for securing the OPC UA server (run on the Pi):
+#   own/server_cert.der   self-signed server certificate (RSA 2048, SHA-256, 5 years)
+#   own/server_key.der    its private key, readable by the owner only
+#   trusted/              folder for the certificates of trusted clients (initially empty)
+#   users.toml            user "reader" with a random password, readable by the owner only
 #
-# Aufruf: tools/make_server_cert.sh [Zielordner]      Standard: ~/gateway-pki
+# Usage: tools/make_server_cert.sh [target folder]      default: ~/gateway-pki
 #
-# Das Zertifikat enthält die ApplicationUri des Servers (muss zu kApplicationUri in
-# opcua_server.cpp passen), den Hostnamen und alle IP-Adressen des Pi. Vorhandene Dateien
-# werden nicht überschrieben; für ein neues Zertifikat own/ vorher löschen.
+# The certificate contains the server's ApplicationUri (must match kApplicationUri in
+# opcua_server.cpp), the host name and all IP addresses of the Pi. Existing files are not
+# overwritten; delete own/ first to get a new certificate.
 set -euo pipefail
 
 dir="${1:-$HOME/gateway-pki}"
@@ -51,7 +51,7 @@ if [[ -e "$users" ]]; then
 else
     password="$(openssl rand -base64 18)"
     cat > "$users" <<EOF
-# Benutzer des OPC-UA-Servers, alle nur mit Leserecht. Nur für den Besitzer lesbar (chmod 600).
+# Users of the OPC UA server, all read-only. Readable by the owner only (chmod 600).
 [[user]]
 name = "reader"
 password = "$password"

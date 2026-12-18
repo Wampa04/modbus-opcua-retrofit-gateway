@@ -1,11 +1,11 @@
-// OPC-UA-Server, der die Messgrößen der Modbus-Slaves als Variablen bereitstellt:
-// je Slave ein Objekt unter Objects, darunter je Messgröße eine Variable und ConnectionState.
-// Die Abfrage-Threads schreiben nach jeder Abfrage Wert, Quell-Zeitstempel und Status in die
-// Variablen (Q-F1, Q-F2, Q-Z4, L-F2). Weil jeder neue Wert geschrieben wird, bekommt ein Client
-// mit Abtastintervall 0 jede Änderung ohne zyklisches Abtasten; es bleibt nur das Sendeintervall
-// des Abonnements, dessen Untergrenze die Konfiguration festlegt.
-// Zugang nur verschlüsselt, mit Benutzername und Passwort und nur lesend; Clients brauchen ein
-// Zertifikat im Ordner der zugelassenen Clients (SecurityConfig).
+// OPC UA server that exposes the measured quantities of the Modbus slaves as variables:
+// one object per slave under Objects, below it one variable per quantity and ConnectionState.
+// After every poll the polling threads write value, source timestamp and status into the
+// variables (Q-F1, Q-F2, Q-Z4, L-F2). Because every new value is written, a client with
+// sampling interval 0 gets every change without cyclic sampling; only the publishing interval
+// of the subscription remains, whose lower bound is set by the configuration.
+// Access only encrypted, with user name and password, and read-only; clients need a
+// certificate in the folder of trusted clients (SecurityConfig).
 #pragma once
 
 #include "config.hpp"
@@ -17,8 +17,8 @@
 #include <string>
 #include <vector>
 
-// update() wird aus den Abfrage-Threads parallel zum Server-Thread aufgerufen; das setzt
-// ein threadsicher gebautes open62541 voraus
+// update() is called from the polling threads in parallel with the server thread; this
+// requires open62541 to be built thread-safe
 #if UA_MULTITHREADING < 100
 #error "open62541 must be built with UA_MULTITHREADING >= 100"
 #endif
@@ -33,17 +33,17 @@ public:
     OpcUaServer(const OpcUaServer&) = delete;
     OpcUaServer& operator=(const OpcUaServer&) = delete;
 
-    // Läuft, bis running auf false gesetzt wird (blockiert)
+    // Runs until running is set to false (blocking)
     UA_StatusCode run(volatile UA_Boolean& running);
 
-    // Schreibt den Stand eines Slaves (Index wie in der Konfiguration) in seine Variablen.
-    // Liefert den ersten Fehler beim Schreiben oder UA_STATUSCODE_GOOD.
+    // Writes the state of a slave (index as in the configuration) into its variables.
+    // Returns the first write error or UA_STATUSCODE_GOOD.
     UA_StatusCode update(std::size_t slave, const Sample& sample);
 
 private:
     struct SlaveNodes {
         SlaveConfig config;
-        std::vector<std::string> channelNodeIds;  // je Kanal, Reihenfolge wie config.channels
+        std::vector<std::string> channelNodeIds;  // per channel, same order as config.channels
         std::string stateNodeId;
     };
 

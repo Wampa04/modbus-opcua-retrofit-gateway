@@ -1,11 +1,11 @@
-"""Alle Durchläufe der Messreihen nacheinander, nur messen (ruft run.run_once).
+"""All runs of the measurement series one after another, measuring only (calls run.run_once).
 
-Aufruf (auf dem Desktop-Rechner, im Repository):
+Usage (on the desktop computer, in the repository):
   python tools/measurement/series.py [--scenario NAME ...] [--root DIR]
 
-Vollständige Durchläufe werden übersprungen, sodass ein Abbruch einfach fortgesetzt wird. Ein
-ungültiger oder halb geschriebener Durchlauf wird nach run<k>_invalid_<n> verschoben und
-wiederholt; nichts wird gelöscht. Exit 0 nur, wenn danach alle Durchläufe vollständig sind.
+Complete runs are skipped, so an interrupted series simply resumes. An invalid or partly
+written run is moved to run<k>_invalid_<n> and repeated; nothing is deleted. Exit 0 only if
+all runs are complete afterwards.
 """
 import argparse
 import sys
@@ -23,7 +23,7 @@ PRECONDITIONS = (
 
 
 def retire(run_dir: Path) -> Path:
-    """Verschiebt einen ungültigen Durchlauf nach run<k>_invalid_<n> (kleinstes freies n)."""
+    """Moves an invalid run to run<k>_invalid_<n> (smallest free n)."""
     n = 1
     while (target := run_dir.with_name(f"{run_dir.name}_invalid_{n}")).exists():
         n += 1
