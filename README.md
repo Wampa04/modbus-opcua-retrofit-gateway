@@ -45,3 +45,21 @@ python -m unittest discover -s tools/measurement/tests   # Tests der Messskripte
 | `measure_all.py` | ruft `series.py`, dann `analyse.py` |
 
 Adressen des Messaufbaus (Pi, Slaves, Desktop-Rechner) stehen in `tools/measurement/layout.py` und `gateway/config/`.
+
+## Lizenz
+
+- **Code** (`gateway/`, `firmware/`, `tools/`): [PolyForm Noncommercial 1.0.0](LICENSE.md). Private Nutzung, Forschung, Lehre und gemeinnützige Einrichtungen sind frei; gewerbliche Nutzung ist nicht gestattet. Eine Lizenz für gewerbliche Nutzung gibt es auf Anfrage beim Autor, Oliver Berndt.
+- **Messergebnisse und Dokumentation** (`measurements/results/`, dieses README): [CC BY-NC 4.0](measurements/results/LICENSE.txt).
+
+Abhängigkeiten stehen unter ihren eigenen Lizenzen und sind nicht Teil dieses Repositorys:
+
+| Abhängigkeit | Verwendet in | Lizenz |
+| --- | --- | --- |
+| open62541 | Gateway | MPL-2.0 |
+| libmodbus | Gateway | LGPL-2.1 oder später |
+| toml++ | Gateway | MIT |
+| modbus-esp8266 | Firmware | BSD-3-Clause |
+| OneWire | Firmware | MIT-artige Lizenz |
+| DallasTemperature | Firmware | MIT |
+| pymodbus | Tools | BSD-3-Clause |
+| asyncua | Tools | LGPL-3.0 |
